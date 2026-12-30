@@ -142,7 +142,9 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "Set release version $VERSION"
           fi
+          source_zip="release/METEOR-X-$VERSION-Source.zip"
+          git archive --format=zip --prefix=METEOR-X-source/ -o "$source_zip" HEAD
           git tag -a "$TAG" -m "METEOR-X $VERSION"
           git push origin "refs/tags/$TAG"
-          gh release create "$TAG" "${windows[0]}" "${linux[0]}" \
+          gh release create "$TAG" "${windows[0]}" "${linux[0]}" "$source_zip" \
             --verify-tag --title "METEOR-X $VERSION" --generate-notes

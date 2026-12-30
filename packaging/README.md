@@ -5,7 +5,8 @@ Open **Actions**, select the workflow, and choose **Run workflow**.
 Enter a version such as `2027.1.0` without the leading `v`.
 
 After both builds succeed, the workflow creates the tag `v2027.1.0` and
-publishes a GitHub Release with the Windows installer and Linux package.
+publishes a GitHub Release with the Windows installer, Linux package and
+an explicit `METEOR-X-2027.1.0-Source.zip` asset.
 The tag points to a commit containing the requested version and UTC build
 number. The selected branch is left unchanged. Existing tags are rejected.
 The files are also available under **Artifacts** in the workflow run.
