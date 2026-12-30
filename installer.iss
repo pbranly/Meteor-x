@@ -28,11 +28,11 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "dist\METEOR-X\METEOR-X.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\METEOR-X\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "meteorx.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist; Check: ShouldInstallNewConfig
-Source: "build\installer-drivers\rtlsdr\rtlsdr.dll"; DestDir: "{app}\drivers\rtlsdr"; Flags: ignoreversion
+Source: "build\installer-drivers\rtlsdr\rtlsdr.dll"; DestDir: "{app}\drivers\rtlsdr"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "build\installer-drivers\airspy\*.dll"; DestDir: "{app}\drivers\airspy"; Flags: ignoreversion
 Source: "build\installer-drivers\hackrf\*.dll"; DestDir: "{app}\drivers\hackrf"; Flags: ignoreversion
-Source: "build\installer-drivers\zadig\zadig.exe"; DestDir: "{app}\drivers\zadig"; Flags: ignoreversion
-Source: "build\installer-drivers\zadig\zadig.ini"; DestDir: "{app}\drivers\zadig"; Flags: onlyifdoesntexist
+Source: "build\installer-drivers\zadig\zadig.exe"; DestDir: "{app}\drivers\zadig"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "build\installer-drivers\zadig\zadig.ini"; DestDir: "{app}\drivers\zadig"; Flags: onlyifdoesntexist skipifsourcedoesntexist
 Source: "drivers\README.txt"; DestDir: "{app}\drivers"; Flags: ignoreversion
 Source: "drivers\rtlsdr\SOURCE.txt"; DestDir: "{app}\drivers\rtlsdr"; Flags: ignoreversion
 Source: "drivers\airspy\SOURCE.txt"; DestDir: "{app}\drivers\airspy"; Flags: ignoreversion

@@ -1,5 +1,8 @@
 # METEOR-X 2027 source
 
+Windows and Linux packages can be built from the **Actions** tab. See
+[package build instructions](packaging/README.md) for downloads and limitations.
+
 **Bias-T control:** The checkbox now saves the selected receiver profile and,
 for RTL-SDR, Airspy and HackRF, switches antenna power during an active
 reception. The RTL-SDR driver result is checked; a rejected command restores

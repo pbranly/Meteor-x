@@ -1,0 +1,18 @@
+# Building packages with GitHub Actions
+
+The **Build Windows and Linux packages** workflow runs on pushes to `main`
+and tags beginning with `v`. It can also be started manually from the
+repository's **Actions** tab using **Run workflow**.
+
+Open a completed run and download the installer and Debian package from
+**Artifacts**. The Linux package targets amd64 and is built on Ubuntu 22.04.
+It is intended for compatible Debian/Ubuntu releases with glibc 2.35 or later.
+Install it with `sudo apt install ./meteor-x_*.deb` from the download folder.
+The application is available from the desktop menu or with `meteor-x`.
+
+The Windows installer includes the Airspy and HackRF libraries present in the
+repository. The public source archive does not contain `rtlsdr.dll` or
+`zadig.exe`; these are included only if supplied in their respective
+`drivers/` folders. RTL-SDR users may need to provide a compatible installed
+library. Other receiver libraries may also require their vendor's runtime.
+The workflow does not sign installers or publish GitHub Releases.
