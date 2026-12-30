@@ -1,0 +1,14 @@
+HackRF One host libraries (Windows x64)
+=======================================
+hackrf.dll, libusb-1.0.dll, pthreadVC3.dll were copied without modification from
+the user's installed SatDump Windows distribution. The build checks each SHA-256.
+
+SHA-256:
+hackrf.dll     0b9b732c6b6b4e62cee849a20dc5028a8062f5f566d03b95537294168e0c9f20
+libusb-1.0.dll dc12b8e1effe69118147cb44998233a4caf9668af042c6ec75824c31ff088bd6
+pthreadVC3.dll 0752d13ff145d742fe47185c128aad86fb0939b967bbf08528285f4c900e9f6c
+
+libhackrf source and BSD-3-Clause license: https://github.com/greatscottgadgets/hackrf
+SatDump distribution and source: https://github.com/SatDump/SatDump
+libusb source and license: https://github.com/libusb/libusb
+pthreads-win32 source and license: https://sourceware.org/pthreads-win32/

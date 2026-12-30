@@ -1,0 +1,15 @@
+Airspy Mini / R2 host libraries (Windows x64)
+===============================================
+airspy.dll, libusb-1.0.dll and pthreadVC3.dll were copied without modification
+from the user's installed SatDump Windows distribution. The build checks each
+SHA-256. This modern Airspy build shares libusb and pthreadVC3 with HackRF.
+
+SHA-256:
+airspy.dll      83c7f6b3a12e5b4cfe22f9aa57c2d45d20061ee6158145501ebb60b4072d0823
+libusb-1.0.dll dc12b8e1effe69118147cb44998233a4caf9668af042c6ec75824c31ff088bd6
+pthreadVC3.dll 0752d13ff145d742fe47185c128aad86fb0939b967bbf08528285f4c900e9f6c
+
+SatDump distribution and source: https://github.com/SatDump/SatDump
+Source and Airspy license notices: https://github.com/airspy/airspyone_host
+libusb source and license: https://github.com/libusb/libusb
+pthreads-win32 source and license: https://sourceware.org/pthreads-win32/

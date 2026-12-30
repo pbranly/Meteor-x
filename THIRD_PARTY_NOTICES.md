@@ -34,6 +34,14 @@ The GeoNames attribution required by CC BY 4.0 is shown in the application when
 overlays are used (`meteorrx.overlay.ATTRIBUTION`) and in the weather header
 tooltip when a location name is shown.
 
+## Weather data fetched at runtime
+
+The header obtains modeled conditions and wind from Open-Meteo. When a BOM
+observation station is configured, it also obtains the latest temperature
+observation from the Australian Bureau of Meteorology. The station and time are
+shown in the header, and the providers are named in its tooltip. No weather
+observations are included in the package.
+
 ## Bundled in the Windows package
 
 | Component | Licence | Source |
@@ -70,4 +78,3 @@ may replace it with a compatible version. Its source is available at the URL abo
 - SDRplay API 3.x (`sdrplay_api.dll`, proprietary, installed separately from sdrplay.com)
 - `LimeSuite.dll` (Apache-2.0) of an SDR program the user has installed
   (SatDump, SDR++, PothosSDR). MeteorRX loads it if present but does not distribute it.
-
