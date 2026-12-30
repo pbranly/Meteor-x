@@ -2,15 +2,47 @@ name: Build Windows and Linux packages
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    tags: ['v*']
+    inputs:
+      version:
+        description: 'Release version, for example 2027.1.0 (without v)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate release version
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          build="$(date -u +%Y.%m.%d.%H%M)"
+          python3 packaging/set-release-version.py "$VERSION" "$build" --check
+          tag="v$VERSION"
+          existing="$(git ls-remote --tags origin "refs/tags/$tag")"
+          if [ -n "$existing" ]; then
+            echo "Tag $tag already exists" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: prepare
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v6
@@ -18,6 +50,11 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
+      - name: Set release version
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: python packaging/set-release-version.py "$env:VERSION" "$env:BUILD"
       - name: Install Python dependencies
         run: python -m pip install -r requirements-build.txt
       - name: Install Inno Setup if needed
@@ -38,12 +75,18 @@ jobs:
           if-no-files-found: error
 
   linux:
+    needs: prepare
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Set release version
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: python packaging/set-release-version.py "$VERSION" "$BUILD"
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
@@ -56,3 +99,50 @@ jobs:
           name: METEOR-X-linux-deb-amd64
           path: dist/*.deb
           if-no-files-found: error
+
+  release:
+    needs: [prepare, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: METEOR-X-windows-installer
+          path: release/windows
+      - uses: actions/download-artifact@v7
+        with:
+          name: METEOR-X-linux-deb-amd64
+          path: release/linux
+      - name: Create version tag and GitHub release
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          windows=(release/windows/*-Setup-win64.exe)
+          linux=(release/linux/*.deb)
+          if [ "${#windows[@]}" -ne 1 ] || [ "${#linux[@]}" -ne 1 ]; then
+            echo "Expected exactly one installer and one Debian package" >&2
+            exit 1
+          fi
+          existing="$(git ls-remote --tags origin "refs/tags/$TAG")"
+          if [ -n "$existing" ]; then
+            echo "Tag $TAG already exists" >&2
+            exit 1
+          fi
+          python3 packaging/set-release-version.py "$VERSION" "$BUILD"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add meteorrx/__init__.py installer.iss
+          if ! git diff --cached --quiet; then
+            git commit -m "Set release version $VERSION"
+          fi
+          git tag -a "$TAG" -m "METEOR-X $VERSION"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" "${windows[0]}" "${linux[0]}" \
+            --verify-tag --title "METEOR-X $VERSION" --generate-notes
