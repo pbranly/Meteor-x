@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/meteor-x/venv/bin/python -X faulthandler /opt/meteor-x/meteor_x_main.py "$@"

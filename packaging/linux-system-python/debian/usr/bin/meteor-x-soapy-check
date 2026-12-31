@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/meteor-x/venv/bin/python /opt/meteor-x/soapy_check.py "$@"

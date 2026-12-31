@@ -1,0 +1,17 @@
+Package: meteor-x
+Version: 0
+Section: hamradio
+Priority: optional
+Architecture: all
+Installed-Size: 43420
+Maintainer: Pbranly <pbranly@localhost>
+Depends: python3 (>= 3.12), python3-venv, python3-pip, libusb-1.0-0, libgl1, libegl1, libfontconfig1, libdbus-1-3, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-xinerama0, libxcb-xkb1
+Recommends: librtlsdr0, rtl-sdr, libairspy0, libhackrf0, python3-soapysdr, soapysdr-tools
+Description: METEOR-X Overdrive - Meteor-M LRPT receiver
+ Receives and decodes Meteor-M LRPT weather satellite imagery with an
+ RTL-SDR, SDRplay RSP (via the SDRplay API 3.x), Airspy Mini/R2, HackRF One,
+ LimeSDR, PlutoSDR, or any receiver supported by SoapySDR (python3-soapysdr).
+ .
+ The Python environment (NumPy, Numba, PySide6, sgp4) is created in
+ /opt/meteor-x/venv at install time and needs Internet access (PyPI).
+ Upstream: https://github.com/fubarzi/Meteor-x (GPL-3).

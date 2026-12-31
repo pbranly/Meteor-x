@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=METEOR-X Overdrive
+Comment=Meteor-M LRPT weather satellite receiver
+Exec=meteor-x
+Icon=meteor-x
+Terminal=false
+Categories=HamRadio;Science;Education;

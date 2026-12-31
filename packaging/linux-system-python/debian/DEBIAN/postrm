@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+case "$1" in
+    remove|purge) rm -rf /opt/meteor-x/venv /opt/meteor-x/meteorrx/__pycache__ /opt/meteor-x/__pycache__ ;;
+esac
+case "$1" in
+    purge) rmdir /opt/meteor-x 2>/dev/null || true ;;
+esac
+exit 0
