@@ -208,7 +208,7 @@ def installed_dirs() -> list[tuple[str, str]]:
     return out
 
 
-LIB_NAMES = ["rtlsdr.dll", "librtlsdr.dll"] if os.name == "nt" else ["librtlsdr.so.0", "librtlsdr.so"]
+LIB_NAMES = ["rtlsdr.dll", "librtlsdr.dll"] if os.name == "nt" else ["librtlsdr.so.2", "librtlsdr.so.0", "librtlsdr.so"]
 
 
 def candidates(configured_dir: str = "") -> list[LibCandidate]:
