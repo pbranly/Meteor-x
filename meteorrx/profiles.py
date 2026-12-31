@@ -17,7 +17,9 @@ PROFILE_KEYS = ("device", "rtl_gain_db", "rtl_bias_tee", "rtl_sample_rate", "ppm
                 "sdrplay_sample_rate", "sdrplay_antenna", "hackrf_sample_rate", "hackrf_lna_gain", "hackrf_vga_gain",
                 "hackrf_amp", "hackrf_bias_tee", "airspy_sample_rate", "airspy_gain", "airspy_bias_tee",
                 "lime_sample_rate", "lime_gain_db", "lime_antenna",
-                "pluto_uri", "pluto_sample_rate", "pluto_gain_db")
+                "pluto_uri", "pluto_sample_rate", "pluto_gain_db",
+                "soapy_args", "soapy_sample_rate", "soapy_gain_db", "soapy_antenna", "soapy_bandwidth", "soapy_agc",
+                "soapy_gain_elements", "soapy_settings")
 
 SDRPLAY_HW = {1: "RSP1", 2: "RSP2", 3: "RSPduo", 4: "RSPdx", 6: "RSP1B", 7: "RSPdx-R2", 255: "RSP1A"}
 GENERIC_RTL_SERIALS = {"", "00000001", "0", "00000000"}
@@ -25,7 +27,7 @@ GENERIC_RTL_SERIALS = {"", "00000001", "0", "00000000"}
 
 @dataclass
 class DeviceId:
-    kind: str                    # rtlsdr | sdrplay | hackrf | airspy | lime | pluto
+    kind: str                    # rtlsdr | sdrplay | hackrf | airspy | lime | pluto | soapy
     manufacturer: str = ""
     product: str = ""
     serial: str = ""
@@ -34,7 +36,7 @@ class DeviceId:
 
     @property
     def key(self) -> str:
-        if self.kind in ("sdrplay", "hackrf", "airspy", "lime", "pluto"):
+        if self.kind in ("sdrplay", "hackrf", "airspy", "lime", "pluto", "soapy"):
             return f"{self.kind}|{self.product}|{self.serial}"
         return f"rtlsdr|{self.manufacturer}|{self.product}|{self.serial}"
 
@@ -42,6 +44,8 @@ class DeviceId:
     def label(self) -> str:
         if self.kind == "sdrplay":
             return f"SDRplay {self.product} SN {self.serial}"
+        if self.kind == "soapy":
+            return f"Soapy {self.product}" + (f" SN {self.serial[-8:]}" if self.serial else "")
         if self.kind in ("hackrf", "airspy", "lime", "pluto"):
             return f"{self.product} SN {self.serial[-8:]}"
         name = " ".join(x for x in (self.manufacturer, self.product) if x) or "RTL-SDR"
@@ -182,6 +186,8 @@ class ProfileStore:
             cfg.set("sdr", "airspy_serial", ident.get("serial", ""))
         elif kind == "lime":
             cfg.set("sdr", "lime_serial", ident.get("serial", ""))
+        elif kind == "soapy":
+            cfg.set("sdr", "soapy_device", ident.get("tuner", ""))
         elif kind == "rtlsdr":
             cfg.set("sdr", "rtl_serial", ident.get("serial", ""))
 

@@ -76,6 +76,8 @@ class Session:
         self.sat, self.pas, self.manual = sat, pas, manual
         self.replay = replay_source is not None
         self.source = replay_source if replay_source is not None else sdr.open_source(cfg)
+        if hasattr(self.source, "set_logger"):
+            self.source.set_logger(self.e.log)
         freqs = [f * 1e6 for f in (sat.freqs_hz if sat else [137.9])]
         dsp = dsp_from_config(cfg)
         rc = ReceiverConfig(sample_rate=self.source.sample_rate, center_hz=self.source.center_hz, freqs_hz=freqs,
@@ -530,6 +532,19 @@ class Engine:
                 src = self.session.source
                 if getattr(getattr(src, "identity", None), "kind", None) != kw.get("device"):
                     continue
+                # a slider drag queues many gain commands: only the newest one of this device is worth applying
+                later = []
+                while True:
+                    try:
+                        n2, k2 = self.q.get_nowait()
+                    except queue.Empty:
+                        break
+                    if n2 == "gain" and k2.get("device") == kw.get("device"):
+                        kw = k2
+                    else:
+                        later.append((n2, k2))
+                for item in later:
+                    self.q.put(item)
                 try:
                     gain = src.set_gain(**kw["values"])
                     now = time.monotonic()
@@ -556,6 +571,18 @@ class Engine:
                     message = str(exc)
                     self.log(f"Bias-T switch failed: {message}")
                     self.control_events.put(("bias_tee", enabled, False, message))
+            elif name == "agc":
+                enabled = bool(kw.get("enabled"))
+                src = self.session.source if self.session and not self.session.replay else None
+                ident = getattr(src, "identity", None)
+                if src is None or getattr(ident, "kind", None) != kw.get("device") or not hasattr(src, "set_agc"):
+                    self.log("AGC switching is not available for this receiver")
+                    continue
+                try:
+                    desc = src.set_agc(enabled, **(kw.get("values") or {}))
+                    self.log(f"AGC {'ON' if enabled else 'OFF'}: {src.identity.label} ({desc})")
+                except Exception as exc:  # a control error must not stop the reception
+                    self.log(f"AGC switch failed: {exc}")
             elif name == "dc_spike_removal":
                 enabled = bool(kw.get("enabled"))
                 if self.session is not None:

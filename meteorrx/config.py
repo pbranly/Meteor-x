@@ -35,7 +35,7 @@ bom_observation =
 [sdr]
 ; The receiver values below are those of the active receiver profile (data\receivers.json):
 ; each receiver (identified by its serial number) keeps its own settings and calibrations.
-; device = rtlsdr | sdrplay | hackrf | airspy | lime | pluto
+; device = rtlsdr | sdrplay | hackrf | airspy | lime | pluto | soapy
 device          = rtlsdr
 ; SDR centre frequency (MHz). 137.500 keeps the 137.900 channel clear of the tuner DC spike.
 center_mhz      = 137.500
@@ -110,6 +110,28 @@ pluto_uri          = ip:192.168.2.1
 pluto_sample_rate  = 2160000
 ; RX gain 0..71 dB, or auto (AGC slow attack)
 pluto_gain_db      = 50
+
+; ---- SoapySDR: any receiver with a SoapySDR module (SDRplay, BladeRF, USRP, Airspy HF+, SoapyRemote ...) ----
+; Needs the Python bindings:  sudo apt install python3-soapysdr soapysdr-tools  (+ the module of your receiver)
+; Extra device arguments, e.g.  driver=sdrplay,serial=1234   or a SoapyRemote server  driver=remote,remote=tcp://host:55132
+; Empty = every receiver found by SoapySDR that METEOR-X does not drive natively.
+soapy_args          =
+soapy_sample_rate   = 2400000
+; Overall RX gain (dB), limited to the range of the receiver
+soapy_gain_db       = 30
+; Named gain stages instead of the overall gain, e.g.  IFGR=40,RFGR=0   (names: SoapySDRUtil --probe)
+soapy_gain_elements =
+soapy_agc           = no
+; Antenna name (empty = driver default) and baseband bandwidth in Hz (0 = driver default)
+soapy_antenna       =
+soapy_bandwidth     = 0
+; Driver settings written to the receiver, e.g.  biasT_ctrl=true   (names: SoapySDRUtil --probe)
+soapy_settings      =
+; Also list receivers METEOR-X drives natively (RTL-SDR, SDRplay, HackRF, Airspy, LimeSDR, Pluto) as SoapySDR devices
+soapy_list_native   = no
+; SoapySDR modules to load, e.g.  remote  or  sdrplay,remote  (empty = only the module of the driver in use).
+; SoapySDR otherwise loads every installed module, and one faulty module (UHD, audio ...) can abort the process.
+soapy_modules       =
 
 [satellites]
 ; name = NORAD id ; frequencies MHz separated by "/" ; mode auto|72k|80k

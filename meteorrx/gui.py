@@ -34,10 +34,10 @@ from .engine import Engine
 # Translations
 # ----------------------------------------------------------------------------
 T = {code: i18n.texts(code, "gui") for code in i18n.LANGUAGES}   # all UI texts: meteorrx/i18n.py
-DEV_KEYS = ["rtlsdr", "sdrplay", "hackrf", "lime", "pluto", "airspy"]
+DEV_KEYS = ["rtlsdr", "sdrplay", "hackrf", "lime", "pluto", "airspy", "soapy"]
 LIME_ANT = ["auto", "LNAW", "LNAH", "LNAL"]
 BIAS_KEYS = {"rtlsdr": "rtl_bias_tee", "sdrplay": "sdrplay_bias_tee", "hackrf": "hackrf_bias_tee",
-             "airspy": "airspy_bias_tee"}
+             "airspy": "airspy_bias_tee", "soapy": "sdrplay_bias_tee"}
 
 DEFAULT_ACCENT = QColor("#4cff9a")
 ACCENT = QColor(DEFAULT_ACCENT)
@@ -512,8 +512,27 @@ class Led(QLabel):
                            f"font-weight:600;font-size:11px}}")
 
 
+# Up / down buttons of the number fields. Once a field has a border from the style sheet, Qt stops drawing its
+# buttons on many systems: give the buttons and their arrows an explicit style.
+_SPIN_STYLE = """
+QSpinBox, QDoubleSpinBox { padding-right: 22px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right;
+    width: 20px; border-left: 1px solid palette(mid); border-bottom: 1px solid palette(mid);
+    border-top-right-radius: 6px; background: transparent; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right;
+    width: 20px; border-left: 1px solid palette(mid); border-bottom-right-radius: 6px; background: transparent; }
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background: rgba(76, 255, 154, 60); }
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed,
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed { background: rgba(76, 255, 154, 130); }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(__SPIN_UP__); width: 9px; height: 6px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(__SPIN_DOWN__); width: 9px; height: 6px; }
+"""
+
+
 class GainSlider(QWidget):
-    """A stepped gain slider with a value readout; callers use hardware units."""
+    """A stepped gain control in hardware units: a slider for quick moves plus an editable spin box for exact
+    values (type a number, arrow keys, mouse wheel, up/down buttons). Both stay in sync."""
 
     valueChanged = Signal(float)
 
@@ -526,12 +545,19 @@ class GainSlider(QWidget):
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(0, round((high - low) / step))
         self.slider.setPageStep(max(1, round(5 / step)))
-        self.readout = QLabel()
-        self.readout.setMinimumWidth(49 if step < 1 else 38)
-        self.readout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin = QDoubleSpinBox()
+        self.spin.setDecimals(1 if step < 1 else 0)
+        self.spin.setRange(low, high)
+        self.spin.setSingleStep(step)
+        self.spin.setKeyboardTracking(False)            # a typed value counts on Enter / leaving the box
+        self.spin.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin.setSuffix(f" {unit}" if unit else "")
+        self.spin.setMinimumWidth(86 if step < 1 else 74)
+        self.readout = self.spin                        # historical name
         row.addWidget(self.slider, 1)
-        row.addWidget(self.readout)
+        row.addWidget(self.spin)
         self.slider.valueChanged.connect(self._changed)
+        self.spin.valueChanged.connect(self._spin_changed)
         self._changed(self.slider.value())
 
     def value(self):
@@ -543,13 +569,16 @@ class GainSlider(QWidget):
         self._update_readout()
 
     def _update_readout(self):
-        v = self.value()
-        num = f"{v:.1f}" if self.step < 1 else str(v)
-        self.readout.setText(f"{num} {self.unit}".rstrip())
+        self.spin.blockSignals(True)
+        self.spin.setValue(float(self.value()))
+        self.spin.blockSignals(False)
 
     def _changed(self, _):
         self._update_readout()
         self.valueChanged.emit(float(self.value()))
+
+    def _spin_changed(self, v):
+        self.slider.setValue(round((float(v) - self.low) / self.step))   # -> _changed -> valueChanged
 
 
 class SMeterWidget(QWidget):
@@ -1973,6 +2002,13 @@ class MainWindow(QMainWindow):
         self.lbl_grdb, self.lbl_lna = QLabel(t["grdb"]), QLabel(t["lna"])
         fl.addRow(self.lbl_grdb, self.sp_grdb)
         fl.addRow(self.lbl_lna, self.sp_lna)
+        self.agc = QCheckBox(t["agc"])
+        self.agc.setToolTip(t.get("agc_tip", "Automatic gain control"))
+        self.agc.setChecked(self.cfg.getb("sdr", "sdrplay_agc", False))
+        fl.addRow("", self.agc)
+        self.sp_grdb.setEnabled(not self.agc.isChecked())
+        self.lbl_grdb.setEnabled(not self.agc.isChecked())
+        self.agc.toggled.connect(self._agc_toggled)
         self.cb_ant = QComboBox()
         self.cb_ant.addItems(["A", "B", "C"])
         self.cb_ant.setCurrentText((self.cfg.get("sdr", "sdrplay_antenna", "A") or "A").upper()[:1])
@@ -2010,6 +2046,22 @@ class MainWindow(QMainWindow):
             self.sp_pgain.setValue(50)
         self.lbl_pgain = QLabel(t["pgain"])
         fl.addRow(self.lbl_pgain, self.sp_pgain)
+        self.ed_sargs = QLineEdit(self.cfg.get("sdr", "soapy_args", "") or "")
+        self.ed_sargs.setPlaceholderText("driver=…,serial=…")
+        self.ed_sargs.textChanged.connect(lambda *_: self._soapy_widgets() if hasattr(self, "_connected") else None)
+        self.lbl_sargs = QLabel(t.get("sargs", "Soapy args"))
+        fl.addRow(self.lbl_sargs, self.ed_sargs)
+        self.sp_sgain = GainSlider(0, 100, 0.5)
+        try:
+            self.sp_sgain.setValue(float(self.cfg.get("sdr", "soapy_gain_db", "30")))
+        except ValueError:
+            self.sp_sgain.setValue(30)
+        self.lbl_sgain = QLabel(t["pgain"])
+        fl.addRow(self.lbl_sgain, self.sp_sgain)
+        self.ed_sant = QLineEdit(self.cfg.get("sdr", "soapy_antenna", "") or "")
+        self.ed_sant.setPlaceholderText("auto")
+        self.lbl_sant = QLabel(t["ant"])
+        fl.addRow(self.lbl_sant, self.ed_sant)
         self.bias = QCheckBox(t["bias"])
         self.bias.setToolTip("Bias-T powers the antenna port during reception. RTL-SDR, Airspy and HackRF switch live; SDRplay changes apply on the next reception.")
         self.bias.toggled.connect(self._bias_toggled)
@@ -2032,7 +2084,7 @@ class MainWindow(QMainWindow):
         self._gain_save_timer.setSingleShot(True)
         self._gain_save_timer.timeout.connect(self._save_gain_settings)
         for w in (self.rtl_gain, self.sp_grdb, self.sp_lna, self.sp_hlna, self.sp_hvga,
-                  self.sp_airspy_gain, self.sp_lgain, self.sp_pgain):
+                  self.sp_airspy_gain, self.sp_lgain, self.sp_pgain, self.sp_sgain):
             w.valueChanged.connect(self._gain_changed)
             w.slider.sliderReleased.connect(self._apply_live_gain)
         self.prof_cb.activated.connect(self._profile_picked)
@@ -2400,6 +2452,13 @@ class MainWindow(QMainWindow):
         mm.addAction(report_action)
         edit = self.header_menu.addMenu("Edit")
         edit.addAction("Crop displayed image…", self._crop_displayed_image)
+        from . import settingsdialog
+        stx = settingsdialog.texts(self.lang)
+        sm = self.header_menu.addMenu(stx["menu"])
+        act = QAction(stx["action"], self)
+        act.setShortcut("Ctrl+,")
+        act.triggered.connect(self._all_parameters)
+        sm.addAction(act)
         act = QAction(t["open_log"], self)
         act.triggered.connect(lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(os.path.join(self.cfg.data_dir, "meteorrx.log"))))
@@ -2409,11 +2468,29 @@ class MainWindow(QMainWindow):
     def _device_kind(self) -> str:
         return self.dev.currentData() or ""
 
+    def _soapy_is_sdrplay(self) -> bool:
+        txt = (self.ed_sargs.text() + "," + (self.cfg.get("sdr", "soapy_device", "") or "")).replace(" ", "").lower()
+        return "driver=sdrplay" in txt
+
+    def _soapy_widgets(self):
+        """SoapySDR fields. An SDRplay has no overall gain there, only IFGR / RFGR: show the same IF gain reduction
+        and LNA state sliders as the native driver; any other receiver keeps the overall gain slider."""
+        soapy = self._device_kind() == "soapy"
+        sd = soapy and self._soapy_is_sdrplay()
+        for w in (self.ed_sargs, self.lbl_sargs, self.ed_sant, self.lbl_sant):
+            w.setVisible(soapy)
+        for w in (self.sp_sgain, self.lbl_sgain):
+            w.setVisible(soapy and not sd)
+        if soapy:
+            for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.agc):
+                w.setVisible(sd)
+            self.bias.setVisible(sd)                      # same Bias-T setting as the native SDRplay driver
+
     def _dev_changed(self):
         k = self._device_kind()
         for w in (self.rtl_gain, self.lbl_rtl_gain):
             w.setVisible(k == "rtlsdr")
-        for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.cb_ant, self.lbl_ant):
+        for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.cb_ant, self.lbl_ant, self.agc):
             w.setVisible(k == "sdrplay")
         for w in (self.sp_hlna, self.sp_hvga, self.lbl_hlna, self.lbl_hvga, self.chk_hamp):
             w.setVisible(k == "hackrf")
@@ -2423,7 +2500,8 @@ class MainWindow(QMainWindow):
             w.setVisible(k == "lime")
         for w in (self.ed_puri, self.lbl_puri, self.sp_pgain, self.lbl_pgain):
             w.setVisible(k == "pluto")
-        self.bias.setVisible(k in BIAS_KEYS)
+        self._soapy_widgets()
+        self.bias.setVisible(k in BIAS_KEYS and (k != "soapy" or self._soapy_is_sdrplay()))
         if k in BIAS_KEYS:
             self.bias.blockSignals(True)
             self.bias.setChecked(self.cfg.getb("sdr", BIAS_KEYS[k], False))
@@ -2621,7 +2699,7 @@ class MainWindow(QMainWindow):
         c = self.cfg
         cur = (c.get("sdr", "device", "rtlsdr") or "rtlsdr").lower()
         ws = (self.dev, self.rtl_gain, self.sp_grdb, self.sp_lna, self.sp_hlna, self.sp_hvga,
-              self.sp_airspy_gain, self.sp_lgain, self.sp_pgain)
+              self.sp_airspy_gain, self.sp_lgain, self.sp_pgain, self.sp_sgain)
         for w in ws:
             w.blockSignals(True)
         self.dev.setCurrentIndex(self.dev.findData(cur))
@@ -2630,6 +2708,11 @@ class MainWindow(QMainWindow):
         except ValueError:
             pass
         self.sp_grdb.setValue(c.geti("sdr", "sdrplay_grdb", 40))
+        self.agc.blockSignals(True)
+        self.agc.setChecked(c.getb("sdr", "sdrplay_agc", False))
+        self.agc.blockSignals(False)
+        self.sp_grdb.setEnabled(not self.agc.isChecked())
+        self.lbl_grdb.setEnabled(not self.agc.isChecked())
         self.sp_lna.setValue(c.geti("sdr", "sdrplay_lna_state", 3))
         self.cb_ant.setCurrentText((c.get("sdr", "sdrplay_antenna", "A") or "A").upper()[:1])
         self.sp_hlna.setValue(c.geti("sdr", "hackrf_lna_gain", 24))
@@ -2641,6 +2724,13 @@ class MainWindow(QMainWindow):
         self.ed_puri.setText(c.get("sdr", "pluto_uri", "ip:192.168.2.1") or "ip:192.168.2.1")
         try:
             self.sp_pgain.setValue(int(float(c.get("sdr", "pluto_gain_db", "50"))))
+        except ValueError:
+            pass
+        self.ed_sargs.setText(c.get("sdr", "soapy_args", "") or "")
+        self._soapy_widgets()
+        self.ed_sant.setText(c.get("sdr", "soapy_antenna", "") or "")
+        try:
+            self.sp_sgain.setValue(float(c.get("sdr", "soapy_gain_db", "30")))
         except ValueError:
             pass
         for w in ws:
@@ -2670,6 +2760,7 @@ class MainWindow(QMainWindow):
         c.set("sdr", "rtl_gain_db", f"{self.rtl_gain.value():.1f}")
         c.set("sdr", "sdrplay_grdb", self.sp_grdb.value())
         c.set("sdr", "sdrplay_lna_state", self.sp_lna.value())
+        c.set("sdr", "sdrplay_agc", "yes" if self.agc.isChecked() else "no")
         c.set("sdr", "sdrplay_antenna", self.cb_ant.currentText())
         c.set("sdr", "hackrf_lna_gain", self.sp_hlna.value() // 8 * 8)
         c.set("sdr", "hackrf_vga_gain", self.sp_hvga.value() // 2 * 2)
@@ -2679,6 +2770,9 @@ class MainWindow(QMainWindow):
         c.set("sdr", "lime_antenna", self.cb_lant.currentText())
         c.set("sdr", "pluto_uri", self.ed_puri.text().strip() or "ip:192.168.2.1")
         c.set("sdr", "pluto_gain_db", self.sp_pgain.value())
+        c.set("sdr", "soapy_args", self.ed_sargs.text().strip())
+        c.set("sdr", "soapy_gain_db", f"{self.sp_sgain.value():.1f}")
+        c.set("sdr", "soapy_antenna", self.ed_sant.text().strip())
         if k in BIAS_KEYS:
             c.set("sdr", BIAS_KEYS[k], "yes" if self.bias.isChecked() else "no")
         c.set("decoder", "dc_spike_removal", "yes" if self.dc_remove.isChecked() else "no")
@@ -2704,6 +2798,39 @@ class MainWindow(QMainWindow):
             self.logq.put(f"Bias-T {'ON' if enabled else 'OFF'} selected for the next reception" +
                           (" (antenna power is off while stopped)" if not self._busy() else ""))
 
+    def _all_parameters(self):
+        """Settings > All parameters: every value of the configuration file in one window."""
+        from .settingsdialog import SettingsDialog, texts
+        self._sync_cfg()                                  # what is on screen first
+        dlg = SettingsDialog(self.cfg, self.lang, self)
+        if dlg.exec() and dlg.changed:
+            self._widgets_from_cfg()
+            self._dev_changed()
+            store = self._pstore()
+            store.update_settings(store.active_id, self.cfg)
+            self._save_ini()
+            self._profile_status()
+            names = ", ".join(f"{s}.{k}" for s, k in list(dlg.changed)[:8])
+            self.logq.put(texts(self.lang)["saved"].format(n=len(dlg.changed)) + f": {names}" +
+                          (" …" if len(dlg.changed) > 8 else ""))
+
+    def _agc_toggled(self, enabled: bool):
+        """AGC button (SDRplay, directly or through SoapySDR). On: the receiver sets the IF reduction itself, the slider
+        is greyed and the LNA state stays manual. Off: the slider values apply again."""
+        self.sp_grdb.setEnabled(not enabled)
+        self.lbl_grdb.setEnabled(not enabled)
+        if not hasattr(self, "_connected"):
+            return
+        kind = self._device_kind()
+        self._sync_cfg()
+        store = self._pstore()
+        store.update_settings(store.active_id, self.cfg)
+        self._save_ini()
+        if kind in ("sdrplay", "soapy") and self.engine.snapshot().state in ("armed", "recording"):
+            self.engine.command("agc", device=kind, enabled=enabled, values=self._live_gain_values().get(kind, {}))
+        else:
+            self.logq.put(f"AGC {'ON' if enabled else 'OFF'} selected for the next reception")
+
     def _gain_changed(self, *_):
         # Throttle hardware calls while dragging, but keep applying the newest
         # value during a continuous drag. Persist only after the hand pauses.
@@ -2719,6 +2846,8 @@ class MainWindow(QMainWindow):
             "airspy": {"gain": self.sp_airspy_gain.value()},
             "lime": {"gain_db": self.sp_lgain.value()},
             "pluto": {"gain_db": self.sp_pgain.value()},
+            "soapy": ({"elements": {"IFGR": self.sp_grdb.value(), "RFGR": self.sp_lna.value()}}
+                      if self._soapy_is_sdrplay() else {"gain_db": self.sp_sgain.value()}),
         }
 
     def _apply_live_gain(self):
@@ -2729,8 +2858,6 @@ class MainWindow(QMainWindow):
 
     def _save_gain_settings(self):
         self._sync_cfg()
-        if self._device_kind() == "sdrplay":
-            self.cfg.set("sdr", "sdrplay_agc", "no")
         store = self._pstore()
         store.update_settings(store.active_id, self.cfg)
         self._save_ini()
@@ -4304,6 +4431,8 @@ def apply_theme(app: QApplication, accent=None, callsign_font_size=10, mode="nig
         style += _preset_stylesheet(THEME_PRESET)
     style = style.replace("__CALLSIGN_FONT_SIZE__", str(max(8, min(48, callsign_font_size))))
     style = style.replace("__CALLSIGN_FONT__", callsign_font_family(callsign_font).replace('"', ''))
+    spin_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets").replace("\\", "/")
+    style += _SPIN_STYLE.replace("__SPIN_UP__", spin_dir + "/spin-up.png").replace("__SPIN_DOWN__", spin_dir + "/spin-down.png")
     app.setStyleSheet(style.replace("__CHECK_ICON__", check_icon.replace("\\", "/")))
     for widget in app.allWidgets():
         if isinstance(widget, DensityWidget) and widget._img is not None:

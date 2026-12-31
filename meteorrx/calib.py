@@ -277,6 +277,9 @@ def settings_key(cfg) -> str:
     if dev == "lime":
         return (f"lime|gain {cfg.geti('sdr', 'lime_gain_db', 40)} {cfg.get('sdr', 'lime_antenna', 'auto')}"
                 f"|{int(cfg.getf('sdr', 'lime_sample_rate', 2.4e6))}|{c}")
+    if dev == "soapy":
+        return (f"soapy|gain {cfg.get('sdr', 'soapy_gain_db', '30')} {cfg.get('sdr', 'soapy_gain_elements', '')} "
+                f"{cfg.get('sdr', 'soapy_antenna', '')}|{int(cfg.getf('sdr', 'soapy_sample_rate', 2.4e6))}|{c}")
     if dev == "pluto":
         return f"pluto|gain {cfg.get('sdr', 'pluto_gain_db', '50')}|{int(cfg.getf('sdr', 'pluto_sample_rate', 2.16e6))}|{c}"
     return f"unknown|{dev}"

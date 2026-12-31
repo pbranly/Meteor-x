@@ -642,6 +642,12 @@ def enumerate_sdrplay(dll_path: str = "") -> list:
     return out
 
 
+def soapy_is_sdrplay(cfg) -> bool:
+    """True when the SoapySDR receiver in use is an SDRplay one (directly, or behind SoapyRemote)."""
+    txt = ((cfg.get("sdr", "soapy_device", "") or "") + "," + (cfg.get("sdr", "soapy_args", "") or ""))
+    return "driver=sdrplay" in txt.replace(" ", "").lower()
+
+
 def detect_receivers(cfg) -> list:
     """All connected receivers, including Airspy Mini / R2 and network PlutoSDR."""
     out = enumerate_rtl((cfg.get("sdr", "rtl_dll_dir", "") or "").strip())
@@ -664,6 +670,12 @@ def detect_receivers(cfg) -> list:
     try:
         from .pluto import enumerate_pluto
         out += enumerate_pluto((cfg.get("sdr", "pluto_uri", "ip:192.168.2.1") or "").strip())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from .soapy import enumerate_soapy
+        out += enumerate_soapy((cfg.get("sdr", "soapy_args", "") or "").strip(),
+                               cfg.getb("sdr", "soapy_list_native", False), cfg.get("sdr", "soapy_modules", "") or "")
     except Exception:  # noqa: BLE001
         pass
     return out
@@ -757,6 +769,7 @@ class SdrPlaySource(StreamSource):
         ch.ctrlParams.decimation.enable = 0
         ch.ctrlParams.decimation.decimationFactor = 1
         ch.ctrlParams.agc.enable = 3 if agc else 0  # 5 Hz AGC or disabled
+        self._agc_on = bool(agc)
         ch.ctrlParams.dcOffset.DCenable = 1
         ch.ctrlParams.dcOffset.IQenable = 1
         b, notch = 1 if bias_tee else 0, 1 if fm_notch else 0
@@ -805,15 +818,44 @@ class SdrPlaySource(StreamSource):
         self.running = True
 
     def set_gain(self, grdb: int, lna_state: int) -> str:
+        """Live IF gain reduction / LNA state. Only what really changed is sent to the API: re-sending settings on
+        every move reconfigures the front end and makes the gain jump. The AGC, on or off, is left as it is (it has
+        its own switch, set_agc): with the AGC on, the receiver ignores the IF reduction and the LNA state still counts."""
         ch = self._rx_params.contents
         gain = ch.tunerParams.gain
-        gain.gRdB = int(min(59, max(20, grdb)))
-        gain.LNAstate = int(min(SDRPLAY_LNA_MAX.get(self.device.hwVer, 9), max(0, lna_state)))
-        ch.ctrlParams.agc.enable = 0
-        # SDRplay API 3.x: Update_Tuner_Gr | Update_Ctrl_Agc, tuner A.
-        self._chk(self.lib.sdrplay_api_Update(self.device.dev, self.TUNER_A,
-                                             0x00008000 | 0x01000000, 0), "Update gain")
-        self.gain_desc = f"IF reduction {gain.gRdB} dB, LNA state {gain.LNAstate}"
+        g = int(min(59, max(20, grdb)))
+        lna = int(min(SDRPLAY_LNA_MAX.get(self.device.hwVer, 9), max(0, lna_state)))
+        if g != gain.gRdB or lna != gain.LNAstate:
+            gain.gRdB = g
+            gain.LNAstate = lna
+            self._chk(self.lib.sdrplay_api_Update(self.device.dev, self.TUNER_A, 0x00008000, 0), "Update gain")
+        self.gain_desc = self._gain_text()
+        return self.gain_desc
+
+    def _gain_text(self) -> str:
+        gain = self._rx_params.contents.tunerParams.gain
+        if getattr(self, "_agc_on", False):
+            return f"AGC, LNA state {gain.LNAstate}"
+        return f"IF reduction {gain.gRdB} dB, LNA state {gain.LNAstate}"
+
+    def set_agc(self, enabled: bool, grdb: int | None = None, lna_state: int | None = None, **_) -> str:
+        """Switch the automatic gain control on or off while receiving. Off: the manual IF reduction / LNA state
+        given (or the current ones) apply again."""
+        ch = self._rx_params.contents
+        gain = ch.tunerParams.gain
+        flags = 0x01000000                            # sdrplay_api_Update_Ctrl_Agc
+        if enabled:
+            ch.ctrlParams.agc.enable = 3              # 5 Hz AGC
+        else:
+            ch.ctrlParams.agc.enable = 0
+            if grdb is not None:
+                gain.gRdB = int(min(59, max(20, grdb)))
+            if lna_state is not None:
+                gain.LNAstate = int(min(SDRPLAY_LNA_MAX.get(self.device.hwVer, 9), max(0, lna_state)))
+            flags |= 0x00008000                       # sdrplay_api_Update_Tuner_Gr: manual gain back
+        self._agc_on = bool(enabled)
+        self._chk(self.lib.sdrplay_api_Update(self.device.dev, self.TUNER_A, flags, 0), "Update AGC")
+        self.gain_desc = self._gain_text()
         return self.gain_desc
 
     def stop(self):
@@ -868,4 +910,29 @@ def open_source(cfg) -> Source:
         return PlutoSource((cfg.get("sdr", "pluto_uri", "ip:192.168.2.1") or "ip:192.168.2.1").strip(),
                            cfg.getf("sdr", "pluto_sample_rate", 2.16e6), center,
                            cfg.get("sdr", "pluto_gain_db", "50") or "50")
-    raise SdrError(f"Unknown device '{dev}' (rtlsdr | sdrplay | hackrf | airspy | lime | pluto)")
+    if dev == "soapy":
+        from .soapy import open_soapy
+        elements = cfg.get("sdr", "soapy_gain_elements", "") or ""
+        if not elements and soapy_is_sdrplay(cfg):
+            # SoapySDRPlay3 has no overall gain, only these two stages (both are reductions: higher = less gain)
+            elements = f"IFGR={cfg.geti('sdr', 'sdrplay_grdb', 40)},RFGR={cfg.geti('sdr', 'sdrplay_lna_state', 3)}"
+        settings = cfg.get("sdr", "soapy_settings", "") or ""
+        if soapy_is_sdrplay(cfg):
+            # SoapySDRPlay3 powers the antenna port (Bias-T) by default: use the same settings as the native driver
+            have = {p.split("=", 1)[0].strip() for p in settings.replace(";", ",").split(",") if "=" in p}
+            extra = []
+            if "biasT_ctrl" not in have:
+                extra.append("biasT_ctrl=" + ("true" if cfg.getb("sdr", "sdrplay_bias_tee", False) else "false"))
+            if "rfnotch_ctrl" not in have:
+                extra.append("rfnotch_ctrl=" + ("true" if cfg.getb("sdr", "sdrplay_fm_notch", True) else "false"))
+            settings = ",".join([s for s in [settings.strip(",")] + extra if s])
+        rate = cfg.getf("sdr", "soapy_sample_rate", 2.4e6)
+        if soapy_is_sdrplay(cfg) and abs(rate - 2.4e6) < 1:
+            rate = cfg.getf("sdr", "sdrplay_sample_rate", 2.0e6)     # same load as the native driver
+        return open_soapy(rate, center, cfg.getf("sdr", "soapy_gain_db", 30.0),
+                           cfg.get("sdr", "soapy_device", "") or "", cfg.get("sdr", "soapy_args", "") or "",
+                           cfg.get("sdr", "soapy_antenna", "") or "", cfg.getf("sdr", "soapy_bandwidth", 0.0),
+                           cfg.getb("sdr", "soapy_agc", False) or
+                           (soapy_is_sdrplay(cfg) and cfg.getb("sdr", "sdrplay_agc", False)), elements,
+                           settings, cfg.get("sdr", "soapy_modules", "") or "")
+    raise SdrError(f"Unknown device '{dev}' (rtlsdr | sdrplay | hackrf | airspy | lime | pluto | soapy)")
