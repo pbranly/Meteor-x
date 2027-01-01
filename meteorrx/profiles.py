@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 
 # [sdr] keys that belong to a receiver (not to the station)
 PROFILE_KEYS = ("device", "rtl_gain_db", "rtl_bias_tee", "rtl_sample_rate", "ppm", "center_mhz",
-                "sdrplay_grdb", "sdrplay_lna_state", "sdrplay_agc", "sdrplay_bias_tee", "sdrplay_fm_notch",
+                  "sdrplay_grdb", "sdrplay_lna_state", "sdrplay_lna_auto", "sdrplay_agc", "sdrplay_bias_tee", "sdrplay_fm_notch",
                 "sdrplay_sample_rate", "sdrplay_antenna", "hackrf_sample_rate", "hackrf_lna_gain", "hackrf_vga_gain",
                 "hackrf_amp", "hackrf_bias_tee", "airspy_sample_rate", "airspy_gain", "airspy_bias_tee",
                 "lime_sample_rate", "lime_gain_db", "lime_antenna",

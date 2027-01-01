@@ -2020,12 +2020,21 @@ class MainWindow(QMainWindow):
         self.sp_grdb = GainSlider(20, 59)
         self.sp_grdb.setValue(self.cfg.geti("sdr", "sdrplay_grdb", 40))
         self.sp_lna = GainSlider(0, 9, unit="")
-        self.sp_lna.setValue(self.cfg.geti("sdr", "sdrplay_lna_state", 3))
+        self.sp_lna.setValue(self.cfg.geti("sdr", "sdrplay_lna_state", 4))
         self.lbl_grdb, self.lbl_lna = QLabel(t["grdb"]), QLabel(t["lna"])
         fl.addRow(self.lbl_grdb, self.sp_grdb)
         fl.addRow(self.lbl_lna, self.sp_lna)
-        self.agc = QCheckBox(t["agc"])
-        self.agc.setToolTip(t.get("agc_tip", "Automatic gain control"))
+        self.lna_auto = QCheckBox(extra_text(self.cfg, "LNA automatique selon le SNR",
+                                            "Automatic LNA using SNR"))
+        self.lna_auto.setChecked(self.cfg.getb("sdr", "sdrplay_lna_auto", True))
+        self.sp_lna.setEnabled(not self.lna_auto.isChecked())
+        self.lna_auto_status = QLabel("")
+        fl.addRow("", self.lna_auto)
+        fl.addRow("", self.lna_auto_status)
+        self.lna_auto.toggled.connect(self._lna_auto_toggled)
+        self.agc = QCheckBox(extra_text(self.cfg, "AGC IF du récepteur", "Receiver IF AGC"))
+        self.agc.setToolTip(extra_text(self.cfg, "Le récepteur ajuste le gain IF indépendamment du LNA.",
+                                      "The receiver adjusts IF gain independently of LNA."))
         self.agc.setChecked(self.cfg.getb("sdr", "sdrplay_agc", False))
         fl.addRow("", self.agc)
         self.sp_grdb.setEnabled(not self.agc.isChecked())
@@ -2527,7 +2536,8 @@ class MainWindow(QMainWindow):
         for w in (self.sp_sgain, self.lbl_sgain):
             w.setVisible(soapy and not sd)
         if soapy:
-            for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.agc):
+            for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.agc,
+                      self.lna_auto, self.lna_auto_status):
                 w.setVisible(sd)
             self.bias.setVisible(sd)                      # same Bias-T setting as the native SDRplay driver
 
@@ -2535,7 +2545,8 @@ class MainWindow(QMainWindow):
         k = self._device_kind()
         for w in (self.rtl_gain, self.lbl_rtl_gain):
             w.setVisible(k == "rtlsdr")
-        for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.cb_ant, self.lbl_ant, self.agc):
+        for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.cb_ant, self.lbl_ant,
+                  self.agc, self.lna_auto, self.lna_auto_status):
             w.setVisible(k == "sdrplay")
         for w in (self.sp_hlna, self.sp_hvga, self.lbl_hlna, self.lbl_hvga, self.chk_hamp):
             w.setVisible(k == "hackrf")
@@ -2758,7 +2769,11 @@ class MainWindow(QMainWindow):
         self.agc.blockSignals(False)
         self.sp_grdb.setEnabled(not self.agc.isChecked())
         self.lbl_grdb.setEnabled(not self.agc.isChecked())
-        self.sp_lna.setValue(c.geti("sdr", "sdrplay_lna_state", 3))
+        self.lna_auto.blockSignals(True)
+        self.lna_auto.setChecked(c.getb("sdr", "sdrplay_lna_auto", True))
+        self.lna_auto.blockSignals(False)
+        self.sp_lna.setEnabled(not self.lna_auto.isChecked())
+        self.sp_lna.setValue(c.geti("sdr", "sdrplay_lna_state", 4))
         self.cb_ant.setCurrentText((c.get("sdr", "sdrplay_antenna", "A") or "A").upper()[:1])
         self.sp_hlna.setValue(c.geti("sdr", "hackrf_lna_gain", 24))
         self.sp_hvga.setValue(c.geti("sdr", "hackrf_vga_gain", 30))
@@ -2805,6 +2820,7 @@ class MainWindow(QMainWindow):
         c.set("sdr", "rtl_gain_db", f"{self.rtl_gain.value():.1f}")
         c.set("sdr", "sdrplay_grdb", self.sp_grdb.value())
         c.set("sdr", "sdrplay_lna_state", self.sp_lna.value())
+        c.set("sdr", "sdrplay_lna_auto", "yes" if self.lna_auto.isChecked() else "no")
         c.set("sdr", "sdrplay_agc", "yes" if self.agc.isChecked() else "no")
         c.set("sdr", "sdrplay_antenna", self.cb_ant.currentText())
         c.set("sdr", "hackrf_lna_gain", self.sp_hlna.value() // 8 * 8)
@@ -2858,6 +2874,16 @@ class MainWindow(QMainWindow):
             names = ", ".join(f"{s}.{k}" for s, k in list(dlg.changed)[:8])
             self.logq.put(texts(self.lang)["saved"].format(n=len(dlg.changed)) + f": {names}" +
                           (" …" if len(dlg.changed) > 8 else ""))
+
+    def _lna_auto_toggled(self, enabled: bool):
+        self.sp_lna.setEnabled(not enabled)
+        if not hasattr(self, "_connected"):
+            return
+        self._sync_cfg()
+        store = self._pstore()
+        store.update_settings(store.active_id, self.cfg)
+        self._save_ini()
+        self.engine.command("lna_auto", enabled=enabled)
 
     def _agc_toggled(self, enabled: bool):
         """AGC button (SDRplay, directly or through SoapySDR). On: the receiver sets the IF reduction itself, the slider
@@ -3636,6 +3662,13 @@ class MainWindow(QMainWindow):
         snap = self.engine.snapshot()
         t = self.t
         st = snap.state
+        if self.lna_auto.isChecked() and snap.lna_state is not None:
+            best = f" · meilleur SNR {snap.lna_best_snr:.1f} dB" if snap.lna_best_snr is not None else ""
+            if self.lang != "fr" and snap.lna_best_snr is not None:
+                best = f" · best SNR {snap.lna_best_snr:.1f} dB"
+            self.lna_auto_status.setText(f"LNA {snap.lna_state}{best}")
+        else:
+            self.lna_auto_status.setText("")
         if st == "replaying":
             self.tracker.set_replay(snap.replay_sat, snap.replay_observer,
                                     snap.replay_time, snap.replay_fraction or 0.0)

@@ -46,6 +46,15 @@ part of the application.
 
 ### Gain controls and interface
 
+For SDRplay receivers, **Automatic LNA using SNR** starts at LNA state 4
+(or the closest supported state). During satellite reception it compares
+neighbouring states using two-second measurements and keeps improvements of
+at least 0.5 dB. It returns to the initial state after five seconds without
+signal. The display shows the current state and the best measured SNR.
+The receiver's IF AGC remains a separate setting. Disable automatic LNA
+to use the manual LNA slider. The same control is available through
+SoapySDR when the SDRplay driver exposes its RFGR stage.
+
 - **SDRplay AGC control.** The receiver panel exposes an AGC checkbox for
   native SDRplay and SDRplay through SoapySDR. It can be switched during
   reception. With AGC active, IF reduction is controlled automatically while

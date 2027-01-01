@@ -817,6 +817,14 @@ class SdrPlaySource(StreamSource):
         self._chk(self.lib.sdrplay_api_Init(self.device.dev, C.byref(self._cb), None), "Init")
         self.running = True
 
+    @property
+    def lna_limits(self):
+        return 0, SDRPLAY_LNA_MAX.get(self.device.hwVer, 9)
+
+    def set_lna_state(self, state: int) -> str:
+        gain = self._rx_params.contents.tunerParams.gain
+        return self.set_gain(int(gain.gRdB), state)
+
     def set_gain(self, grdb: int, lna_state: int) -> str:
         """Live IF gain reduction / LNA state. Only what really changed is sent to the API: re-sending settings on
         every move reconfigures the front end and makes the gain jump. The AGC, on or off, is left as it is (it has
@@ -884,7 +892,9 @@ def open_source(cfg) -> Source:
                             (cfg.get("sdr", "rtl_serial", "") or "").strip())
     if dev == "sdrplay":
         return SdrPlaySource(cfg.getf("sdr", "sdrplay_sample_rate", 2e6), center, cfg.geti("sdr", "sdrplay_grdb", 40),
-                             cfg.geti("sdr", "sdrplay_lna_state", 3), cfg.getb("sdr", "sdrplay_agc", False),
+                             (4 if cfg.getb("sdr", "sdrplay_lna_auto", True)
+                              else cfg.geti("sdr", "sdrplay_lna_state", 4)),
+                             cfg.getb("sdr", "sdrplay_agc", False),
                              cfg.getb("sdr", "sdrplay_bias_tee", False), cfg.getb("sdr", "sdrplay_fm_notch", True),
                              cfg.get("sdr", "sdrplay_serial", "") or "", cfg.get("sdr", "sdrplay_api_dll", "") or "",
                              cfg.get("sdr", "sdrplay_antenna", "A") or "A")

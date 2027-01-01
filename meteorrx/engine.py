@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
-from . import audio, dc_filter, imaging, orbit, outputs, pass_policy, sdr
+from . import audio, dc_filter, imaging, lna_agc, orbit, outputs, pass_policy, sdr
 from .iq_recording import FileIqSource, IqRecorder
 from .receiver import Receiver, ReceiverConfig, dsp_from_config, warm_up
 
@@ -64,6 +64,8 @@ class Snapshot:
     level_dbfs: float = -999.0        # Meteor channel power (noise removed)
     n0_dbfs_hz: float = -999.0
     cal_k: float | None = None        # dBm = dBFS + cal_k when a calibration matches the settings
+    lna_state: int | None = None
+    lna_best_snr: float | None = None
     stream_ratio: float | None = None # delivered / nominal sample rate of the SDR (1.00 = no loss)
     stream_dropped: int = 0           # samples dropped because the processing did not keep up
 
@@ -116,12 +118,48 @@ class Session:
         self.preview_rev = 0
         self.cal_k = None if self.replay else self._calibration(cfg)
         self._t_prev = 0.0
+        self.lna_agc = None
         try:
             warm_up(rc)                    # DSP ready before the SDR starts streaming
             self.source.start()
         except Exception:
             self.source.stop()             # also removes antenna power if startup fails
             raise
+        if not self.replay and cfg.getb("sdr", "sdrplay_lna_auto", True):
+            self.set_lna_auto(True)
+
+    def set_lna_auto(self, enabled):
+        limits = getattr(self.source, "lna_limits", None)
+        if not limits or self.replay:
+            return
+        try:
+            if enabled:
+                control = lna_agc.LnaAgc(*limits, initial=4)
+                self.source.set_lna_state(control.initial)
+                self.lna_agc = control
+            else:
+                self.lna_agc = None
+                self.source.set_lna_state(self.e.cfg.geti("sdr", "sdrplay_lna_state", 4))
+        except Exception as exc:
+            self.lna_agc = None
+            self.e.log(f"LNA automatic control unavailable: {exc}")
+
+    def _update_lna(self, now, in_ring, block):
+        if self.lna_agc is None:
+            return
+        signal = self.sat is not None and in_ring and self.rx.signal_present
+        clipped = False
+        if signal:
+            sample = block[::64]
+            clipped = bool(np.mean((np.abs(sample.real) >= .98) |
+                                   (np.abs(sample.imag) >= .98)) >= .001)
+        state = self.lna_agc.update(now, signal, self.rx.snr_db, clipped)
+        if state is not None:
+            try:
+                self.source.set_lna_state(state)
+            except Exception as exc:
+                self.lna_agc = None
+                self.e.log(f"LNA automatic control stopped: {exc}")
 
     def _check_stream(self):
         """Lost samples are fatal to LRPT (every gap restarts the loops): measure and report them."""
@@ -264,6 +302,7 @@ class Session:
                 self.iq_recorder.flush()
         if self.replay:
             return True
+        self._update_lna(now, in_ring, blk)
         locked = self.rx.locked_chain is not None
         if (self.rx.signal_present or locked) and in_ring:
             self.last_signal = now
@@ -528,6 +567,9 @@ class Engine:
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     self.session = None
                     self.log(f"Could not replay IQ: {exc}")
+            elif name == "lna_auto":
+                if self.session and not self.session.replay:
+                    self.session.set_lna_auto(bool(kw.get("enabled")))
             elif name == "gain":
                 if self.session is None:
                     continue
@@ -548,7 +590,13 @@ class Engine:
                 for item in later:
                     self.q.put(item)
                 try:
-                    gain = src.set_gain(**kw["values"])
+                    values = dict(kw["values"])
+                    if getattr(self.session, "lna_agc", None) is not None:
+                        if "lna_state" in values:
+                            values["lna_state"] = self.session.lna_agc.current
+                        if "elements" in values:
+                            values["elements"] = dict(values["elements"], RFGR=self.session.lna_agc.current)
+                    gain = src.set_gain(**values)
                     now = time.monotonic()
                     if now - getattr(self, "_last_gain_log", 0.0) >= 1.0:
                         self.log(f"Live gain: {gain}")
@@ -581,7 +629,13 @@ class Engine:
                     self.log("AGC switching is not available for this receiver")
                     continue
                 try:
-                    desc = src.set_agc(enabled, **(kw.get("values") or {}))
+                    values = dict(kw.get("values") or {})
+                    if getattr(self.session, "lna_agc", None) is not None:
+                        if "lna_state" in values:
+                            values["lna_state"] = self.session.lna_agc.current
+                        if "elements" in values:
+                            values["elements"] = dict(values["elements"], RFGR=self.session.lna_agc.current)
+                    desc = src.set_agc(enabled, **values)
                     self.log(f"AGC {'ON' if enabled else 'OFF'}: {src.identity.label} ({desc})")
                 except Exception as exc:  # a control error must not stop the reception
                     self.log(f"AGC switch failed: {exc}")
@@ -783,6 +837,9 @@ class Engine:
                 except Exception:
                     pass
             snap.snr_db = rx.snr_db
+            if getattr(s, "lna_agc", None) is not None:
+                snap.lna_state = s.lna_agc.current
+                snap.lna_best_snr = s.lna_agc.best_snr
             if rx.reports:
                 rep = rx.reports[rx.active_idx]
                 snap.level_dbfs, snap.n0_dbfs_hz = rep.band_dbfs, rep.n0_dbfs_hz

@@ -182,6 +182,7 @@ class SoapySource(StreamSource):
         self.notes = list(msg.get("notes", []))
         sel = msg.get("sel", {})
         drv, hw = msg.get("driver_key", ""), msg.get("hardware_key", "")
+        self._lna_driver = str(sel.get("driver", drv)).lower() == "sdrplay"
         self.identity = identity_of(msg.get("identity_kw", sel))
         self.name = f"SoapySDR {sel.get('driver', drv)}" + (f" {hw}" if hw and hw != drv else "") \
             + (f" SN {sel['serial'][-8:]}" if sel.get("serial") else "")
@@ -284,6 +285,16 @@ class SoapySource(StreamSource):
     def start(self):
         self._t_start = time.monotonic()
         self._send({"cmd": "start"})
+
+    @property
+    def lna_limits(self):
+        bounds = self._stage_ranges.get("RFGR") if self._lna_driver else None
+        return (int(bounds[0]), int(bounds[1])) if bounds else None
+
+    def set_lna_state(self, state: int) -> str:
+        if self.lna_limits is None:
+            raise SdrError("SDRplay LNA state is unavailable")
+        return self.set_gain(elements={"RFGR": state})
 
     def set_gain(self, gain_db: float = 0.0, elements: dict | None = None, **_) -> str:
         """Live gain: `elements` = named stages {"IFGR": 40, "RFGR": 4}, else the overall gain in dB.
