@@ -7,8 +7,13 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed \
   --add-data "assets:assets" --add-data "meteorrx/data:meteorrx/data" \
   meteor_x_main.py
 
-version="$(python -c 'from meteorrx import __version__, __build__; print(f"{__version__}+{__build__}")')"
+version="$(python -c 'from meteorrx import __version__; print(__version__)')"
 arch="$(dpkg --print-architecture)"
+case "$arch" in
+  amd64) libc_min=2.35 ;;
+  arm64) libc_min=2.39 ;;
+  *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
+esac
 stage="build/deb-package"
 mkdir -p "$stage/DEBIAN" "$stage/opt/meteor-x" "$stage/usr/bin" \
   "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/256x256/apps" \
@@ -30,7 +35,7 @@ Architecture: $arch
 Maintainer: METEOR-X contributors
 Section: hamradio
 Priority: optional
-Depends: libc6 (>= 2.35), libgl1, libegl1, libdbus-1-3, libxkbcommon-x11-0, libxcb-cursor0, librtlsdr0
+Depends: libc6 (>= $libc_min), libgl1, libegl1, libdbus-1-3, libxkbcommon-x11-0, libxcb-cursor0, librtlsdr0
 Description: Meteor-M LRPT weather satellite image receiver
  Desktop receiver and decoder for Meteor-M weather satellite imagery.
 EOF

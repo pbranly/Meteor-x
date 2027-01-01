@@ -2,11 +2,11 @@
 # Debian package that runs METEOR-X on the SYSTEM Python (a virtual environment is created at install time).
 # Unlike packaging/build-deb.sh (PyInstaller bundle), it supports SoapySDR, which needs python3-soapysdr.
 #   sh packaging/linux-system-python/build-deb.sh [version]      ->  ./meteor-x_<version>_all.deb
-# The default version is  <__version__>+<__build__>-1  taken from meteorrx/__init__.py. Needs dpkg-deb and python3.
+# The default version is taken from meteorrx/__init__.py. Needs dpkg-deb and python3.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/../.." && pwd)
-VERSION=${1:-$(cd "$SRC" && python3 -c 'from meteorrx import __version__, __build__; print(f"{__version__}+{__build__}-1")')}
+VERSION=${1:-$(cd "$SRC" && python3 -c 'from meteorrx import __version__; print(__version__)')}
 OUT=$(pwd)
 B=$(mktemp -d)/meteor-x_${VERSION}_all
 mkdir -p "$B/opt/meteor-x" "$B/usr/share/doc/meteor-x"

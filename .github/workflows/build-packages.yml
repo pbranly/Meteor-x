@@ -1,10 +1,10 @@
 name: Build Windows and Linux packages
 
-on:
+'on':
   workflow_dispatch:
     inputs:
       version:
-        description: 'Nouvelle version sans v. Dernière connue à la mise à jour : v2026.12.2. Voir https://github.com/pbranly/Meteor-x/releases/latest'
+        description: 'Version sans v. Dernière release : https://github.com/pbranly/Meteor-x/releases/latest'
         required: true
         type: string
 
@@ -24,13 +24,17 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
-      - name: Rappeler la dernière release
+      - name: Dernière release publiée
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
-          latest="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
-          echo "Dernière release publiée : ${latest:-aucune disponible}" >> "$GITHUB_STEP_SUMMARY"
+          if latest="$(gh release view --json name,tagName,url 2>/dev/null)"; then
+            echo "Dernière release : $(jq -r '.name // .tagName' <<< "$latest")" >> "$GITHUB_STEP_SUMMARY"
+            echo "$(jq -r '.url' <<< "$latest")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Aucune release accessible." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "Version demandée : $VERSION" >> "$GITHUB_STEP_SUMMARY"
       - name: Validate release version
         id: version
@@ -51,51 +55,69 @@ jobs:
 
   windows:
     needs: prepare
-    runs-on: windows-2022
-    outputs:
-      artifact: ${{ steps.package.outputs.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: x64
+            suffix: win64
+            requirements: requirements-build.txt
+          - runner: windows-11-arm
+            arch: arm64
+            suffix: win-arm64
+            requirements: requirements-build-windows-arm64.txt
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-          architecture: x64
+          architecture: ${{ matrix.arch }}
       - name: Set release version
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           BUILD: ${{ needs.prepare.outputs.build }}
         run: python packaging/set-release-version.py "$env:VERSION" "$env:BUILD"
       - name: Install Python dependencies
-        run: python -m pip install -r requirements-build.txt
+        run: python -m pip install -r ${{ matrix.requirements }}
       - name: Install Inno Setup if needed
         shell: pwsh
         run: |
-          $compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $compiler)) {
+          $compilers = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe')
+          if (-not ($compilers | Where-Object { Test-Path $_ })) {
             choco install innosetup --yes --no-progress
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
           }
       - name: Build Windows installer
         shell: pwsh
-        run: ./packaging/build-windows.ps1
-      - name: Identify Windows installer
-        id: package
+        run: ./packaging/build-windows.ps1 -AppArch ${{ matrix.arch }}
+      - name: Verify Windows installer
         shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SUFFIX: ${{ matrix.suffix }}
         run: |
-          $files = @(Get-ChildItem 'dist/*-Setup-win64.exe' -File)
-          if ($files.Count -ne 1) { throw 'Expected one Windows installer' }
-          "name=$($files[0].Name)" >> $env:GITHUB_OUTPUT
+          if (-not (Test-Path "dist/meteor-x_$($env:VERSION)_$($env:SUFFIX).exe")) {
+            throw 'Expected Windows installer is missing'
+          }
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/${{ steps.package.outputs.name }}
+          path: dist/meteor-x_${{ needs.prepare.outputs.version }}_${{ matrix.suffix }}.exe
           archive: false
           if-no-files-found: error
 
   linux:
     needs: prepare
-    runs-on: ubuntu-22.04
-    outputs:
-      artifact: ${{ steps.package.outputs.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7
@@ -113,19 +135,14 @@ jobs:
           python -m pip install -r requirements-build.txt
       - name: Build Debian package
         run: bash packaging/build-deb.sh
-      - name: Identify Debian package
-        id: package
-        run: |
-          shopt -s nullglob
-          files=(dist/*.deb)
-          if [ "${#files[@]}" -ne 1 ]; then
-            echo "Expected one Debian package" >&2
-            exit 1
-          fi
-          echo "name=$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
+      - name: Verify Debian package
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: test -f "dist/meteor-x_${VERSION}_${ARCH}.deb"
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/${{ steps.package.outputs.name }}
+          path: dist/meteor-x_${{ needs.prepare.outputs.version }}_${{ matrix.arch }}.deb
           archive: false
           if-no-files-found: error
 
@@ -138,11 +155,19 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.windows.outputs.artifact }}
+          name: meteor-x_${{ needs.prepare.outputs.version }}_win64.exe
           path: release/windows
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.linux.outputs.artifact }}
+          name: meteor-x_${{ needs.prepare.outputs.version }}_win-arm64.exe
+          path: release/windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: meteor-x_${{ needs.prepare.outputs.version }}_amd64.deb
+          path: release/linux
+      - uses: actions/download-artifact@v8
+        with:
+          name: meteor-x_${{ needs.prepare.outputs.version }}_arm64.deb
           path: release/linux
       - name: Create version tag and GitHub release
         env:
@@ -152,13 +177,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          windows=(release/windows/*-Setup-win64.exe)
-          linux=(release/linux/*.deb)
-          if [ "${#windows[@]}" -ne 1 ] || [ "${#linux[@]}" -ne 1 ]; then
-            echo "Expected exactly one installer and one Debian package" >&2
-            exit 1
-          fi
+          windows=("release/windows/meteor-x_${VERSION}_win64.exe" "release/windows/meteor-x_${VERSION}_win-arm64.exe")
+          linux=("release/linux/meteor-x_${VERSION}_amd64.deb" "release/linux/meteor-x_${VERSION}_arm64.deb")
+          for file in "${windows[@]}" "${linux[@]}"; do test -f "$file"; done
           existing="$(git ls-remote --tags origin "refs/tags/$TAG")"
           if [ -n "$existing" ]; then
             echo "Tag $TAG already exists" >&2
@@ -175,5 +196,5 @@ jobs:
           git archive --format=zip --prefix=METEOR-X-source/ -o "$source_zip" HEAD
           git tag -a "$TAG" -m "METEOR-X $VERSION"
           git push origin "refs/tags/$TAG"
-          gh release create "$TAG" "${windows[0]}" "${linux[0]}" "$source_zip" \
+          gh release create "$TAG" "${windows[@]}" "${linux[@]}" "$source_zip" \
             --verify-tag --title "METEOR-X $VERSION" --generate-notes

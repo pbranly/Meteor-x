@@ -9,12 +9,21 @@ AppVerName=METEOR-X {#AppVersion} Build {#AppBuild}
 DefaultDirName={autopf}\METEOR-X
 DefaultGroupName=METEOR-X
 UninstallDisplayIcon={app}\METEOR-X.exe
+#ifdef AppArm64
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 PrivilegesRequired=lowest
 UsePreviousAppDir=yes
 OutputDir=dist
-OutputBaseFilename=METEOR-X-{#AppVersion}-build-{#AppBuild}-Clean-Setup-win64
+#ifdef AppArm64
+OutputBaseFilename=meteor-x_{#AppVersion}_win-arm64
+#else
+OutputBaseFilename=meteor-x_{#AppVersion}_win64
+#endif
 SetupIconFile=assets\meteor-x.ico
 Compression=lzma2
 SolidCompression=yes
@@ -28,11 +37,13 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "dist\METEOR-X\METEOR-X.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\METEOR-X\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "meteorx.ini"; DestDir: "{app}"; Flags: onlyifdoesntexist; Check: ShouldInstallNewConfig
+#ifndef AppArm64
 Source: "build\installer-drivers\rtlsdr\rtlsdr.dll"; DestDir: "{app}\drivers\rtlsdr"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "build\installer-drivers\airspy\*.dll"; DestDir: "{app}\drivers\airspy"; Flags: ignoreversion
 Source: "build\installer-drivers\hackrf\*.dll"; DestDir: "{app}\drivers\hackrf"; Flags: ignoreversion
 Source: "build\installer-drivers\zadig\zadig.exe"; DestDir: "{app}\drivers\zadig"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "build\installer-drivers\zadig\zadig.ini"; DestDir: "{app}\drivers\zadig"; Flags: onlyifdoesntexist skipifsourcedoesntexist
+#endif
 Source: "drivers\README.txt"; DestDir: "{app}\drivers"; Flags: ignoreversion
 Source: "drivers\rtlsdr\SOURCE.txt"; DestDir: "{app}\drivers\rtlsdr"; Flags: ignoreversion
 Source: "drivers\airspy\SOURCE.txt"; DestDir: "{app}\drivers\airspy"; Flags: ignoreversion
