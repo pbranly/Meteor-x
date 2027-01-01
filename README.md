@@ -1,160 +1,181 @@
-# METEOR-X 2027 source
+# METEOR-X — community fork
 
-Windows and Linux packages can be built from the **Actions** tab. See
-[package build instructions](packaging/README.md) for downloads and limitations.
+This repository is a **fork of [Stephan's METEOR-X](https://github.com/fubarzi/Meteor-x)** (9H2WB / F5OWB).
+It is maintained independently at [pbranly/Meteor-x](https://github.com/pbranly/Meteor-x).
+The fork adds SoapySDR reception, more receiver controls, a configuration editor
+and additional Linux packaging. Upstream remains the source of the original
+application and retains its authorship.
 
-**Bias-T control:** The checkbox now saves the selected receiver profile and,
-for RTL-SDR, Airspy and HackRF, switches antenna power during an active
-reception. The RTL-SDR driver result is checked; a rejected command restores
-the checkbox and shows the error. With the receiver stopped, the selection
-applies when the next reception starts. Antenna power is turned off when the
-receiver stops. SDRplay Bias-T changes apply on the next reception.
+METEOR-X is a desktop receiver and decoder for Meteor-M LRPT weather satellite
+imagery. It combines SDR reception, satellite tracking, image decoding and
+display in a Python / Qt application.
 
-**Raw IQ replay:** Tick **Save raw IQ for replay** in the Satellite panel before
-starting a pass (or before automatic scheduling arms it). METEOR-X saves the
-pre-DSP SDR stream as 16-bit SigMF `.sigmf-data` and `.sigmf-meta` files beside the
-pass products. Choose **Replay IQ…** in the Received image toolbar to run that recording through the
-normal LRPT decoder and save a new `.cadu` and image products. Stop any live
-reception first. The default is off because `ci16_le` uses four bytes per
-complex sample: about 4.8 MB/s, or 4.3 GB for 15 minutes at 1.2 MS/s.
-The metadata includes the recorded station position for Doppler replay; keep
-the IQ pair private if the position is private. Replay never overwrites the
-original recording.
-During replay, the world tracker follows the recorded satellite position and
-clock, then returns to live tracking when decoding finishes. The saved TLE and
-station position are required to draw the recorded path accurately.
-Classic green is the only interface look. The flat world tracker shows M2-3's
-range ring in yellow and M2-4's in blue when they are out of range. A ring turns
-red when its satellite is in range without image packets, and green while
-receiving image packets from that satellite.
-M2-3's plotted track is yellow and M2-4's is blue. The app plays a bundled
-alert sound when either satellite rises above your home station's horizon or
-an IQ replay begins.
-It stays silent when the app starts with a satellite already in range.
-The previous theme and day/night settings are reset to Classic green when the
-app starts; station and receiver settings are preserved.
+## What differs from upstream
 
-The Received image **View** dropdown includes **Night IR (Channel 4)** for
-passes carrying channels 1, 2, and 4. It uses channel 4 infrared data because
-channels 1 and 2 need daylight. A recording with only channels 1, 2, and 3
-cannot show a night infrared picture.
-The live viewer and saved-CADU viewer select Night IR automatically when the
-visible signal is near the night noise floor; the View dropdown can still be
-changed manually.
+The comparison below uses the upstream **2027, build 2026.12.28.14** full source
+archive as the imported baseline. Later upstream changes are outside this
+comparison. The existing native receiver and image-processing features remain
+part of the application.
 
-The Received image Enhancements menu has a **Pass watermark** checkbox. When
-enabled, saved per-pass channel, RGB, and enhanced PNGs show a 40%-opaque
-station/pass plaque centred over the bottom of the image. It uses the recorded
-satellite, pass details, and received channels, plus the callsign and location
-in `meteorx.ini`.
-The clean internal image used to assemble daily mosaics is never stamped.
+### Receivers and reception
 
-The empty Received image panel now draws a globe centred on the station
-coordinates in the active `meteorx.ini`. Its marker follows the station
-anywhere in the world, and the label uses the configured town, nearby town,
-or callsign. The satellite, QFH antenna, SDRs, and downlink prompt remain visible.
+- **SoapySDR support.** Discover and open receivers through installed SoapySDR
+  modules, including devices such as BladeRF, USRP and SoapyRemote when their
+  modules and hardware are available. Native RTL-SDR, SDRplay, HackRF, Airspy,
+  LimeSDR and PlutoSDR paths remain available. Native devices are normally
+  omitted from the Soapy list to avoid duplicates; `soapy_list_native` or
+  explicit device arguments can expose them.
+- **Configurable Soapy devices.** Set device arguments, sample rate, antenna,
+  bandwidth, overall gain, named gain stages, AGC and driver-specific settings.
+  Settings include module selection and remote-device arguments. The receiver
+  reports available gain stages and ranges; sample rate and gain are adjusted
+  to the device's reported capabilities where applicable.
+  Device opening can retry with a less specific driver selection, so check
+  the log when several receivers of the same type are connected.
+- **Separate Soapy worker.** Device enumeration and streaming run in a child
+  process. A failing native module can end that worker without necessarily
+  closing the desktop application. The worker can restrict loaded modules,
+  report driver errors and stream overflows, and log signal level, peak and
+  invalid or zero samples. Explicit module selection is available through
+  `soapy_modules`.
+- **Receiver profiles and calibration.** Soapy device identity, connection
+  arguments and receiver settings are included in per-receiver profiles.
+  Calibration keys include Soapy gain stages, antenna and sample rate.
+- **Linux RTL-SDR discovery.** The library search also recognizes
+  `librtlsdr.so.2` alongside the previous library names.
 
-The installer and portable package now include the Windows x64 libraries for
-Airspy Mini / R2 and HackRF One. Receiver detection uses these bundled libraries
-when no custom library folder is configured. The existing gain, Bias-T and
-per-receiver profile controls apply to both devices.
+### Gain controls and interface
 
-The empty Received Image panel shows a larger satellite-to-QFH illustration
-with a station-centred globe, Airspy Mini and RTL-SDR while retaining its downlink prompt. The
-tracker's next-pass line and peak marker, plus the Next passes summary and every
-table row, follow the satellite colour: yellow for M2-3 and blue for M2-4.
+- **SDRplay AGC control.** The receiver panel exposes an AGC checkbox for
+  native SDRplay and SDRplay through SoapySDR. It can be switched during
+  reception. With AGC active, IF reduction is controlled automatically while
+  LNA state remains manual. Turning AGC off restores the manual settings.
+- **Live gain changes.** SDRplay IF/LNA changes avoid resending unchanged
+  values. Soapy gain stages are constrained to reported ranges and read back
+  when supported. Rapid gain updates are combined so that the newest values
+  are applied without a long queue of obsolete commands.
+- **Editable gain fields.** Gain sliders now have synchronized numeric fields
+  with keyboard, wheel and up/down controls for precise entry. Gain changes
+  are saved after a short pause and can be applied while receiving.
+- **All parameters window.** Open **Settings → All parameters…** or press
+  **Ctrl+,** to edit configuration values in one table. Search names, values
+  and descriptions, filter changed values, inspect defaults, reset selected
+  values and open the active INI file. The editor checks basic numeric,
+  Boolean and listed-choice values before saving. Satellite entries retain
+  their separate format and are excluded from this table.
+- **Localized controls.** The new settings window is available in English,
+  French, Italian, Spanish, German and Portuguese. SoapySDR and AGC labels
+  were added to the existing interface translations.
 
-This is the Python source for build 2026.12.20.6. Opening a saved CADU now
-shows decode progress, reuses existing decoded products, and prepares the
-full-size view without blocking the window. The RF spectrum now shows a
-blue-to-red power trace with a faint colour fill under the signal; the floor
-slider and frequency markers work as before. The Image enhancements
-dialog now includes **City text size**. It changes city labels and the home
-callsign in the preview, and saves `recording/map_text_scale` in `meteorx.ini`.
-The same setting is used for received images and daily mosaics.
-City labels now use larger smooth bold text without a dark box or outline
-when a full pass is fitted into the Received image panel.
-Composite Enhancements has a separate city size control from 1 to 10. Level 1
-uses the smallest labels, and daily composites use the saved composite setting.
+### Packages and releases
 
-The **Edit > Crop displayed image…** command exports a crop with its pass plaque
-and displays the result in the Received image panel. The source picture stays
-available on disk.
-When cropping a Precipitation view, the relative colour key appears
-in the crop selector and is redrawn on the exported crop.
+- **Manual GitHub Actions release.** The **Build Windows and Linux packages**
+  workflow asks for a three-part numeric version, builds the Windows installer
+  and Linux package, creates a version tag and publishes a release. The source
+  ZIP is generated from the versioned tag commit and attached to the release.
+  The selected branch is left unchanged.
+- **Direct package downloads.** The workflow uploads the Windows `.exe` and
+  Linux `.deb` artifacts without wrapping them in an additional ZIP. Release
+  assets include both packages and a separate `Source.zip`.
+- **Version reminder.** The workflow form contains a link to the latest
+  release and a version hint. Its hint is static. The run summary reports the
+  current latest release. For a live reminder before entering a version, run
+  `packaging/request-release.ps1` with GitHub CLI (`gh`) installed.
+- **Windows installer builds.** The CI packaging script stages the libraries
+  present in the repository. RTL-SDR and Zadig binaries are optional in the
+  installer specification when absent from the source tree.
+- **Two Linux packaging options.** The workflow builds a PyInstaller-based
+  amd64 `.deb`. A separate `packaging/linux-system-python/` recipe builds an
+  architecture-independent `.deb` that creates a virtual environment using
+  the distribution's Python. This second variant is intended for SoapySDR.
+  Both packages use the name `meteor-x`; install only one at a time.
+- **Linux diagnostics.** The system-Python package includes
+  `meteor-x-soapy-check` to report SoapySDR device and module discovery
+  details. Its installation downloads Python dependencies from PyPI.
+- **Automated tests.** The fork adds a fake SoapySDR implementation and
+  tests for device identification, worker behavior, gain/AGC handling and
+  the settings editor without requiring a physical receiver.
 
-The **View** dropdown includes **Precipitation**. Its on-image bar uses a
-SatDump-inspired cloud display: neutral gray and white, then green, yellow,
-red, and dark tones for stronger relative image features. This is a visual
-cloud proxy, not a rainfall measurement.
-It also includes **Snow/Ice Contrast (Experimental)** for daylight LRPT passes
-with channels 1, 2 and 3. Cyan marks possible snow or ice; ice clouds can produce
-similar colours. Channel 4 is not used because its daytime thermal and reflected
-signals made the result unreliable on a test pass.
+## Downloads
 
-Received-image and composite enhancement selections are saved separately in
-`meteorx.ini` and restored when the app starts. The existing `data/window.json`
-preferences are used when upgrading. Switching to a composite view that cannot
-use infrared enhancement temporarily skips it without clearing the selection.
+See the [latest release](https://github.com/pbranly/Meteor-x/releases/latest)
+for the published Windows installer, Linux package and source ZIP. Earlier
+releases retain their original code and files. The
+[Actions page](https://github.com/pbranly/Meteor-x/actions) shows build runs.
 
-The View menu also includes MSU-MR 421 False Color, Vegetation Contrast
-(Relative), and 3.9 µm Colour Palette (Relative). These display products use
-only channels received in a pass. The vegetation and shortwave colour views
-are visual comparisons, not calibrated measurements.
+**Important for SoapySDR:** the PyInstaller application does not use the
+system's SoapySDR bindings. Use the source tree or the system-Python Debian
+package for SoapySDR. The latter is built separately and is not included by
+the current release workflow. Native receiver support depends on the
+appropriate libraries and vendor runtimes being installed.
 
-Received images offer every three-channel RGB ordering supported by the channels
-in the pass. Daily composites offer those orderings and every named product that
-their stored channels can render. Nighttime channel 4 composites also offer the
-shortwave, precipitation proxy, and MCIR views when their source and map data
-are available.
-For live decodes and opened CADU files, the Received image View menu greys out
-RGB recipes, products, and individual channels that cannot use the transmitted
-channels. RGB 123 stays listed and is available only when channel 3 was sent.
+## Run from source
 
-The weather header shows the town, region, and country beside the temperature.
-It refreshes local weather every 10 minutes and at startup, switching between
-day and night imagery using the weather service's day/night flag. By default,
-the temperature is an Open-Meteo model estimate. Set `[weather] bom_observation`
-in `meteorx.ini` to a nearby BOM station feed code to show its measured
-temperature, station name, and local observation time instead. An unavailable
-or stale observation falls back to the labeled model estimate. When BOM also
-reports sky or wind, the header uses those observations rather than the model
-estimate. Realistic condition artwork shows sun, moon, cloud, rain, snow, or hail.
-It uses the nearest populated place to the station coordinates in
-`meteorx.ini`. A place more than 25 km away is prefixed with `Near`. The optional
-`station/town` INI value overrides the town name; blank uses the nearby place.
-The lookup uses bundled GeoNames data and does not require a geocoding request.
+Use Python 3.12 and install the dependencies from
+[`requirements-build.txt`](requirements-build.txt).
 
-TLEs refresh when the cache reaches its configured age, including while the app
-stays open. An older downloaded TLE cannot replace a newer cached one. In a
-read-only install folder, the app copies the bundled INI to
-`%LOCALAPPDATA%\MeteorRX\meteorx.ini` on first run. An existing `meteorrx.ini`
-is copied to the new name so its settings are preserved. The status-bar tooltip and
-startup log identify the active INI path.
+On Linux
 
-Each successful live pass or saved CADU decode now writes a readable decode
-report in `Documents/MeteorRX/Measurements`. The report records available
-frame and packet counts, channels, pass details, and the saved products path.
-It is separate from the signal-generator calibration reports in that folder.
-Measurement `.txt` reports can be selected from Open `.cadu` or through the
-Calibrate menu and are opened in Notepad.
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-build.txt
+python meteor_x_main.py
+```
 
-**Calibrate > Auto calibrate signal level** measures an idle noise baseline for
-the connected receiver, selected gain and preamp state. Leave the antenna
-connected and run it between passes. The saved value is a relative dBFS
-reference, not an absolute dBm calibration. The Calibrate menu also retains
-the signal-generator procedure for absolute receiver and preamp calibration.
+For SoapySDR on a compatible Debian/Ubuntu distribution, install
+`python3-soapysdr`, `soapysdr-tools` and the module for your receiver. Use a
+virtual environment based on the distribution's Python so its bindings
+match the interpreter. Select **SoapySDR** in the receiver panel and enter
+device arguments if needed. The worker also searches the distribution's
+Python package directories.
 
-`meteor_x_main.py` is the entry point. `METEOR-X.spec` is the full PyInstaller
-build specification, with Python requirements in `requirements-build.txt`.
+On Windows, with Python 3.12 installed
 
-The Windows build uses a PyInstaller application folder. Run
-`build_installer.ps1` to build the app and installer, then
-`tools/package_clean_portable.py` for the portable ZIP. Sign public releases
-with a trusted publisher certificate using the script's `-SignTool` and
-`-CertificateThumbprint` parameters. `patch_frozen_station.py` is an older
-one-file archive utility and is not part of this build.
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+.\.venv\Scripts\python.exe meteor_x_main.py
+```
 
-The public source archive includes the application code and assets used by the
-portable app and installer. Station settings and local receiver data are not
-included.
+If no configuration exists, the application creates `meteorx.ini` on first
+launch. Set the station coordinates and
+callsign before scheduling passes. Receiver settings and other preferences
+can be edited in the application or in the INI file. See
+[`TUTORIAL.md`](TUTORIAL.md) for reception and image-viewing instructions.
+
+## Linux system-Python package
+
+On a compatible Debian/Ubuntu build host
+
+```sh
+sh packaging/linux-system-python/build-deb.sh
+sudo apt install ./meteor-x_*_all.deb
+```
+
+The package requires Python 3.12 or later and Internet access during
+installation. Install the SoapySDR bindings and the module for your receiver
+as needed. For example, `meteor-x-soapy-check driver=sdrplay` prints
+diagnostic information. See
+[`packaging/linux-system-python/README.md`](packaging/linux-system-python/README.md).
+
+## Build and publish
+
+In **Actions → Build Windows and Linux packages → Run workflow**, select
+`main` and enter a new version such as `2027.1.0` without the leading `v`.
+The workflow rejects an existing tag. The release tag points to a commit
+with the requested version and UTC build number.
+
+To see the latest release before entering the version, run
+`./packaging/request-release.ps1` from PowerShell in a local checkout.
+The helper requires `gh` and launches the workflow after the prompt.
+See [packaging instructions](packaging/README.md) for build details and
+distribution limitations.
+
+## Attribution and license
+
+The original METEOR-X application is copyright © 2026 Stephan, 9H2WB / F5OWB
+and distributed under **GNU GPL version 3**. See [LICENSE](LICENSE) and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the license text,
+third-party components and data attribution. The fork is independently
+maintained and does not imply endorsement by the upstream author.
