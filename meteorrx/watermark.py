@@ -105,6 +105,8 @@ def prepare() -> None:
 
 def draw(image: np.ndarray, cfg, info: dict) -> np.ndarray:
     """Return an RGB image with a centred, 40%-white plaque over its lower edge."""
+    if not cfg.getb("recording", "pass_watermark", True):
+        return image
     prepare()
     source = np.asarray(image, dtype=np.uint8)
     if source.ndim == 2:
@@ -120,9 +122,10 @@ def draw(image: np.ndarray, cfg, info: dict) -> np.ndarray:
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setRenderHint(QPainter.TextAntialiasing, True)
     text_lines = lines(cfg, info)
-    panel_w = min(w - 24, round(w * .76))
-    panel_h = (max(108, round(w * .125)) if len(text_lines) == 5
-               else max(86, round(w * .108)))
+    scale = min(100, max(40, cfg.geti("recording", "pass_watermark_size", 65))) / 100
+    panel_w = min(w - 24, round(w * .76 * scale))
+    panel_h = round((max(108, w * .125) if len(text_lines) == 5
+                     else max(86, w * .108)) * scale)
     panel_x = (w - panel_w) // 2
     panel_y = h - panel_h - max(10, round(w * .018))
     panel = QRect(panel_x, panel_y, panel_w, panel_h)
@@ -130,7 +133,7 @@ def draw(image: np.ndarray, cfg, info: dict) -> np.ndarray:
     painter.setPen(QPen(QColor(255, 255, 255, 235), max(1, round(w / 700))))
     painter.drawRect(panel)
 
-    size = max(12, round(w * .015))
+    size = max(8, round(w * .015 * scale))
     brand_width = round(panel_h * .67)
     brand_x = panel_x + round(panel_h * .1)
     icon_size = round(panel_h * .40)
@@ -166,6 +169,11 @@ def draw(image: np.ndarray, cfg, info: dict) -> np.ndarray:
                 f.setPointSize(f.pointSize() - 1)
         painter.setFont(f)
         metrics = QFontMetrics(f)
+        while f.pointSize() > 5 and (metrics.horizontalAdvance(text) > text_w or
+                                     metrics.height() > line_h):
+            f.setPointSize(f.pointSize() - 1)
+            metrics = QFontMetrics(f)
+        painter.setFont(f)
         shown = metrics.elidedText(text, Qt.ElideRight, text_w)
         painter.drawText(QRect(text_x, top + n * line_h, text_w, line_h),
                          Qt.AlignCenter, shown)

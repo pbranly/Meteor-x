@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBo
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout,
                                QWidget)
 
-from . import __build__, __version__, calib, config, geometry, imaging, lrpt, orbit, outputs, overlay, placeholder_globe, profiles, sdr, tracker, transmitter_status, view_products, watermark, weather
+from . import __build__, __version__, calib, config, geometry, imaging, lrpt, orbit, outputs, overlay, pass_policy, placeholder_globe, profiles, sdr, tracker, transmitter_status, view_products, watermark, weather
 from .engine import Engine
 
 # ----------------------------------------------------------------------------
@@ -47,6 +47,10 @@ THEME_PRESETS = {
 THEME_PRESET = "classic"
 INSTRUMENT_LOOKS = {}
 _CALLSIGN_FONTS = {}
+
+
+def extra_text(cfg, french, english):
+    return french if cfg.get("gui", "language", "en") == "fr" else english
 
 
 def _stored_view_options(cfg, key):
@@ -1218,6 +1222,7 @@ class CompositeDialog(FullImageDialog):
                         "cities": True, "mirror": False,
                         "home": parent.cfg.getb("recording", "display_home_location", True),
                         "coast_colour": overlay.DEFAULT_COAST,
+                        "coast_width": parent.cfg.geti("recording", "coast_width", 1),
                         "city_colour": overlay.DEFAULT_CITY,
                         "city_scale": self.default_city_scale}
         saved_options = _stored_view_options(parent.cfg, "composite_enhancements")
@@ -1229,6 +1234,8 @@ class CompositeDialog(FullImageDialog):
                     self.options[key] = value
                 elif key == "city_scale" and isinstance(value, (int, float)):
                     self.options[key] = min(10, max(1, round(value)))
+                elif key == "coast_width" and isinstance(value, int):
+                    self.options[key] = min(6, max(1, value))
                 elif key in ("colour", "infrared", "fill", "coast", "cities", "mirror"):
                     self.options[key] = bool(value)
         self.enhancement_dialog = None
@@ -1361,6 +1368,7 @@ class CompositeDialog(FullImageDialog):
                 infrared_grey=selected in ("Channel 4", "3.9 µm Shortwave IR (Uncalibrated)"),
                 coastlines=self.options["coast"], cities=self.options["cities"],
                 coast_colour=self.options["coast_colour"],
+                coast_width=self.options["coast_width"],
                 city_colour=self.options["city_colour"],
                 city_scale=self.options["city_scale"], mirror=self.options["mirror"],
                 station=station)
@@ -1427,6 +1435,16 @@ class CompositeDialog(FullImageDialog):
         size.setEnabled(self.bounds is not None)
         size.valueChanged.connect(lambda value: self._set_option("city_scale", value))
         row.addWidget(size)
+        layout.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(extra_text(self.parent().cfg, "Épaisseur des continents", "Coastline thickness")))
+        width = QSpinBox()
+        width.setRange(1, 6)
+        width.setSuffix(" px")
+        width.setValue(self.options["coast_width"])
+        width.setEnabled(self.bounds is not None)
+        width.valueChanged.connect(lambda value: self._set_option("coast_width", value))
+        row.addWidget(width)
         layout.addLayout(row)
         note = QLabel(t["composite_enh_note"])
         note.setWordWrap(True)
@@ -1591,12 +1609,16 @@ class MainWindow(QMainWindow):
         for saved in (st.get("enh"), _stored_view_options(self.cfg, "received_enhancements")):
             if not isinstance(saved, dict):
                 continue
+            if "rotation" not in saved and saved.get("rotate180"):
+                self.enh["rotation"] = 180
             for k, v in saved.items():
                 if k not in self.enh:
                     continue                                  # a key from a newer version: ignore it
                 if k in ("home", "watermark"):
                     continue                                  # the INI controls saved output too
-                if k.endswith("_colour"):                     # a palette key, not a checkbox
+                if k == "rotation":
+                    self.enh[k] = v if v in (0, 90, 180, 270) else 0
+                elif k.endswith("_colour"):                     # a palette key, not a checkbox
                     self.enh[k] = v if v in overlay.PALETTE else self.enh[k]
                 else:
                     self.enh[k] = bool(v)
@@ -1629,7 +1651,7 @@ class MainWindow(QMainWindow):
                     ("future_centre_split", self.future_centre_split),
                     ("future_right_split", self.future_right_split),
                     ("future_telemetry_split", self.future_telemetry_split))
-        return (("splitter", self.split), ("rsplitter", self.rsplit),
+        return (("splitter", self.split), ("controls_splitter", self.controls_split), ("rsplitter", self.rsplit),
                 ("view_splitter", self.view_split))
 
     def _restore_panel_sizes(self, st):
@@ -2098,11 +2120,19 @@ class MainWindow(QMainWindow):
         for s in self.cfg.satellites:
             self.sat.addItem(s.name)
         self.sat.addItem(t["manual"])
+        self.sat_policy = QComboBox()
+        self.sat_policy.addItem("METEOR-M2 3", "m2-3")
+        self.sat_policy.addItem("METEOR-M2 4", "m2-4")
+        self.sat_policy.addItem(extra_text(self.cfg, "Les deux · meilleure élévation",
+                                          "Both · highest elevation"), "both")
+        self.sat_policy.setCurrentIndex(max(0, self.sat_policy.findData(
+            self.cfg.get("gui", "satellite_selection", "both"))))
+        self.sat_policy.currentIndexChanged.connect(self._satellite_policy_changed)
         self.mode = QComboBox()
         self.mode.addItems(["auto", "72k", "80k"])
         self.mode.setCurrentText(self.cfg.get("decoder", "mode", "auto"))
         self.mode.currentTextChanged.connect(self._mode_changed)
-        gl.addWidget(self.sat, 0, 0)
+        gl.addWidget(self.sat_policy, 0, 0)
         gl.addWidget(QLabel(t["mode"]), 0, 1)
         gl.addWidget(self.mode, 0, 2)
         self.btn_start = QPushButton("▶  " + t["start"])
@@ -2127,6 +2157,14 @@ class MainWindow(QMainWindow):
         self.state_lbl = QLabel("")
         self.state_lbl.setStyleSheet("font-size:14px;font-weight:700;padding:4px")
         gl.addWidget(self.state_lbl, 4, 0, 1, 3)
+        manual_row = QHBoxLayout()
+        manual_row.addWidget(QLabel(extra_text(self.cfg, "Réception manuelle", "Manual reception")))
+        manual_row.addWidget(self.sat, 1)
+        manual_start = QPushButton("▶")
+        manual_start.setToolTip(extra_text(self.cfg, "Démarrer la réception manuelle", "Start manual reception"))
+        manual_start.clicked.connect(self._start_manual)
+        manual_row.addWidget(manual_start)
+        gl.addLayout(manual_row, 5, 0, 1, 3)
         lv.addWidget(g)
 
         # --- signal validation
@@ -2168,11 +2206,11 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         self.eye = EyeWidget()
         self.eye.title = t["eye"]
-        self.eye.setMinimumHeight(170)
+        self.eye.setMinimumHeight(85)
         row.addWidget(self.eye, 1)
         self.const = ConstWidget()
         self.const.title = t["const"]
-        self.const.setMinimumHeight(170)
+        self.const.setMinimumHeight(85)
         self.const.setFixedWidth(130)
         row.addWidget(self.const)
         demod_row = QWidget()
@@ -2183,7 +2221,7 @@ class MainWindow(QMainWindow):
         spec_row.setContentsMargins(0, 0, 0, 0)
         spec_row.setSpacing(2)
         self.spec = SpectrumWidget()
-        self.spec.setMinimumHeight(100)
+        self.spec.setMinimumHeight(75)
         spec_row.addWidget(self.spec, 1)
         floor_controls = QVBoxLayout()
         floor_controls.setContentsMargins(0, 0, 0, 0)
@@ -2221,18 +2259,25 @@ class MainWindow(QMainWindow):
         waterfall_layout.addWidget(floor_spacer)
         self.waterfall_row = QWidget()
         self.waterfall_row.setLayout(waterfall_layout)
-        scopes_layout.addWidget(self.waterfall_row)
-        self.waterfall_row.hide()
+        self.waterfall.setMinimumHeight(75)
+        scopes_layout.addWidget(self.waterfall_row, 1)
         self.scopes_panel = scopes
-        sv.addWidget(scopes, 1)
-        lv.addWidget(g, 1)
+        lv.addWidget(g)
+        lv.addStretch(1)
         scroll = QScrollArea()
         self.receiver_scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setWidget(left)
         scroll.setMinimumWidth(500)
         scroll.setFrameShape(QFrame.NoFrame)
-        split.addWidget(scroll)
+        self.controls_split = QSplitter(Qt.Vertical)
+        self.controls_split.addWidget(scroll)
+        self.controls_split.addWidget(scopes)
+        self.controls_split.setChildrenCollapsible(False)
+        self.controls_split.setStretchFactor(0, 3)
+        self.controls_split.setStretchFactor(1, 2)
+        self.controls_split.setSizes([550, 310])
+        split.addWidget(self.controls_split)
 
         # --- right: result (top) + passes and log (bottom, always visible)
         self.rsplit = QSplitter(Qt.Vertical)
@@ -2290,7 +2335,7 @@ class MainWindow(QMainWindow):
                     "resize": False, "coast": False, "cities": False,
                     "home": self.cfg.getb("recording", "display_home_location", True),
                     "watermark": self.cfg.getb("recording", "pass_watermark", True),
-                    "rotate180": False,
+                    "rotation": 0,
                     "coast_colour": overlay.DEFAULT_COAST, "city_colour": overlay.DEFAULT_CITY}
         self.enh_dlg = None
         self.full_image_dlg = None
@@ -2876,7 +2921,31 @@ class MainWindow(QMainWindow):
         except OSError as e:
             self.logq.put(f"INI save failed: {e}")
 
+    def _satellite_policy_changed(self, _index):
+        selection = self.sat_policy.currentData()
+        if selection not in pass_policy.POLICIES:
+            return
+        self.cfg.set("gui", "satellite_selection", selection)
+        self._save_ini()
+        self.engine.command("satellite_selection", selection=selection)
+
     def _start(self):
+        self._apply_settings()
+        selection = self.sat_policy.currentData()
+        allowed = (set(pass_policy.SATELLITES.values()) if selection == "both"
+                   else {pass_policy.SATELLITES.get(selection)})
+        upcoming = [p for p in (self.engine.snapshot().passes or [])
+                    if p.sat.norad in allowed and p.los > datetime.now(timezone.utc)]
+        sat = (upcoming[0].sat.name if upcoming else
+               next((s.name for s in self.cfg.satellites if s.norad in allowed), None))
+        if sat is None:
+            QMessageBox.information(self, "METEOR-X", extra_text(
+                self.cfg, "Aucun satellite sélectionné n’est configuré.",
+                "No selected satellite is configured."))
+            return
+        self.engine.command("start", sat=sat, mode=self.mode.currentText())
+
+    def _start_manual(self):
         self._apply_settings()
         idx = self.sat.currentIndex()
         sat = self.cfg.satellites[idx].name if idx < len(self.cfg.satellites) else None
@@ -3156,10 +3225,9 @@ class MainWindow(QMainWindow):
         if self.enh["infrared"]:
             img = img.copy()
             img[:, :, 2] = enhance.infrared(img[:, :, 2])
-        if self.enh["rotate180"]:
-            img = img[::-1, ::-1].copy()
         if self.chk_mirror.isChecked():
             img = img[:, ::-1].copy()
+        img = np.rot90(img, -(self.enh["rotation"] // 90)).copy()
         self._shown = np.ascontiguousarray(img)
         self._crop_source = self._shown
         self.view.show_array(self._shown)
@@ -3694,7 +3762,10 @@ class MainWindow(QMainWindow):
 
     def _update_passes(self, snap):
         t = self.t
-        ps = snap.passes or []
+        now = datetime.now(timezone.utc)
+        ps = [p for p in (snap.passes or []) if p.los > now]
+        if self._selected_pass and self._selected_pass.los <= now:
+            self._selected_pass = None
         self._latest_passes = ps
         self.tbl.setRowCount(len(ps))
         for i, p in enumerate(ps):
@@ -3829,9 +3900,9 @@ class MainWindow(QMainWindow):
                  for k, v in (("colour", "enh_colour"), ("infrared", "enh_ir")) if options[k]]
         # same orientation as the saved products: a northbound pass arrives south-first, so without the
         # half turn the picture - and any map drawn on it - would be upside down
-        rotated = bool(lp.get("rotated")) ^ options["rotate180"]
-        if options["rotate180"]:
-            marks.append(self.t["enh_rotate180"].lower())
+        rotated = bool(lp.get("rotated"))
+        if options["rotation"]:
+            marks.append(f'{options["rotation"]}°')
         if options["resize"]:
             marks.append(self.t["enh_resize"].split(" (")[0].lower())
         mirrored = self.chk_mirror.isChecked()
@@ -3866,6 +3937,7 @@ class MainWindow(QMainWindow):
             img = geometry.correct(img)
         if mirrored:
             img = img[:, ::-1]
+        img = np.rot90(img, -(options["rotation"] // 90))
         return img, src_w
 
     def _run_completed_views(self):
@@ -3920,7 +3992,8 @@ class MainWindow(QMainWindow):
             self.view.begin_live_follow()
         # Northbound passes are turned north-up, so their newest lines are at the top;
         # southbound passes grow downward. Follow the edge where lines actually arrive.
-        self.view.show_array(img, follow_edge=("top" if rotated else "bottom") if live else None)
+        self.view.show_array(img, follow_edge=("top" if rotated else "bottom")
+                             if live and self.enh["rotation"] % 180 == 0 else None)
         note = (f"  –  Ch {5 if 5 in channels else 4} cloud proxy, not measured rainfall"
                 if sel == view_products.PRECIPITATION else
                 "  –  cloud colour proxy, not measured rainfall"
@@ -3941,7 +4014,7 @@ class MainWindow(QMainWindow):
         slug = re.sub(r"[^a-z0-9]+", "_", selection.lower()).strip("_") or "view"
         path = os.path.join(lp["folder"], f"{lp['prefix']}_{slug}_enhanced.png")
         enabled = (selection in view_products.PRODUCTS or self.chk_mirror.isChecked()
-                   or any(self.enh[k] for k in ("colour", "infrared", "resize", "coast", "cities", "rotate180", "watermark"))
+                   or any(self.enh[k] for k in ("colour", "infrared", "resize", "coast", "cities", "rotation", "watermark"))
                    or self.enh["fill"] != self.cfg.getb("recording", "fill_missing", True)
                    or os.path.isfile(path))
         if not enabled:
@@ -4025,9 +4098,11 @@ class MainWindow(QMainWindow):
                     return img
                 return overlay.station_dot(img, track, scan_deg, src_w, *station,
                                            corrected=corrected, rotated=rotated,
-                                           mirror=mirror)
+                                           mirror=mirror, turns=self.enh["rotation"] // 90)
             return overlay.draw(img, track, scan_deg, src_w, corrected=corrected, rotated=rotated,
                                 mirror=mirror, coastlines=self.enh["coast"], cities=self.enh["cities"],
+                                turns=self.enh["rotation"] // 90,
+                                coast_width=self.cfg.geti("recording", "coast_width", 1),
                                 min_pop=self.cfg.geti("recording", "city_min_population", 200000),
                                 coast_colour=self.enh["coast_colour"], city_colour=self.enh["city_colour"],
                                 city_scale=self.cfg.map_text_scale,
@@ -4049,10 +4124,9 @@ class MainWindow(QMainWindow):
         d.setWindowTitle("METEOR-X - " + t["enh_title"])
         v = QVBoxLayout(d)
         choices = ((("saved_fill", t["enh_fill"]), ("colour", t["enh_colour"]),
-                    ("infrared", t["enh_ir"]),
-                    ("rotate180", t["enh_rotate180"]))
+                    ("infrared", t["enh_ir"]))
                    if self._opened_image_path else
-                   (("resize", t["enh_resize"]), ("rotate180", t["enh_rotate180"]),
+                   (("resize", t["enh_resize"]),
                     ("colour", t["enh_colour"]),
                     ("infrared", t["enh_ir"]),
                     ("fill", t["enh_fill"]),
@@ -4064,6 +4138,16 @@ class MainWindow(QMainWindow):
             cb.setChecked(self.enh[key])
             cb.toggled.connect(lambda on, k=key: self._set_enhancement(k, bool(on)))
             v.addWidget(cb)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(extra_text(self.cfg, "Rotation", "Rotation")))
+        rotation = QComboBox()
+        for angle in (0, 90, 180, 270):
+            rotation.addItem(f"{angle}°", angle)
+        rotation.setCurrentIndex(rotation.findData(self.enh["rotation"]))
+        rotation.currentIndexChanged.connect(
+            lambda _: self._set_enhancement("rotation", rotation.currentData()))
+        row.addWidget(rotation, 1)
+        v.addLayout(row)
         for key, lab in (() if self._opened_image_path else
                          (("coast_colour", t["enh_coast_col"]),
                           ("city_colour", t["enh_city_col"]))):
@@ -4079,6 +4163,36 @@ class MainWindow(QMainWindow):
             row.addWidget(cbx, 1)
             v.addLayout(row)
         if not self._opened_image_path:
+            callsign = QCheckBox(extra_text(self.cfg, "Afficher l’indicatif près de la station",
+                                            "Show callsign beside station"))
+            callsign.setChecked(self.cfg.getb("recording", "station_callsign", True))
+            callsign.toggled.connect(
+                lambda on: self._set_image_setting("station_callsign", "yes" if on else "no"))
+            v.addWidget(callsign)
+            row = QHBoxLayout()
+            row.addWidget(QLabel(extra_text(self.cfg, "Taille de l’indicatif", "Callsign size")))
+            callsign_size = QDoubleSpinBox()
+            callsign_size.setRange(0.8, 5.0)
+            callsign_size.setSingleStep(0.1)
+            callsign_size.setValue(min(5.0, max(0.8, self.cfg.getf("recording", "station_label_scale", 1.3))))
+            callsign_size.valueChanged.connect(
+                lambda value: self._set_image_setting("station_label_scale", f"{value:.1f}"))
+            row.addWidget(callsign_size)
+            v.addLayout(row)
+            for label, key, low, high, default, suffix in (
+                (extra_text(self.cfg, "Épaisseur des continents", "Coastline thickness"),
+                 "coast_width", 1, 6, 1, " px"),
+                (extra_text(self.cfg, "Taille du bandeau", "Information banner size"),
+                 "pass_watermark_size", 40, 100, 65, " %")):
+                row = QHBoxLayout()
+                row.addWidget(QLabel(label))
+                size = QSpinBox()
+                size.setRange(low, high)
+                size.setSuffix(suffix)
+                size.setValue(min(high, max(low, self.cfg.geti("recording", key, default))))
+                size.valueChanged.connect(lambda value, k=key: self._set_image_setting(k, value))
+                row.addWidget(size, 1)
+                v.addLayout(row)
             row = QHBoxLayout()
             row.addWidget(QLabel(t["enh_city_size"]))
             size = QDoubleSpinBox()
@@ -4125,6 +4239,11 @@ class MainWindow(QMainWindow):
 
     def _set_city_text_size(self, value):
         self.cfg.set("recording", "map_text_scale", f"{value:.1f}")
+        self._save_ini()
+        self._refresh_view(force=True)
+
+    def _set_image_setting(self, key, value):
+        self.cfg.set("recording", key, str(value))
         self._save_ini()
         self._refresh_view(force=True)
 

@@ -371,10 +371,12 @@ def _raster_pass(img, raw, track, scan_deg, bounds):
     return result, raw_result, opacity
 
 
-def _draw_coastlines(img: np.ndarray, bounds, colour_key: str = overlay.DEFAULT_COAST) -> None:
+def _draw_coastlines(img: np.ndarray, bounds, colour_key: str = overlay.DEFAULT_COAST,
+                     thickness: int = 1) -> None:
     """Draw Natural Earth coastlines in the mosaic's map projection, on received pixels only."""
     _, north, west, _, cos_lat, step, width, height, centre = bounds
     covered = img.max(axis=2) > 0
+    mask = np.zeros(covered.shape, dtype=bool)
     rgb = overlay.colour(colour_key)
     for part in overlay.load_coastline():
         if len(part) < 2:
@@ -398,8 +400,8 @@ def _draw_coastlines(img: np.ndarray, bounds, colour_key: str = overlay.DEFAULT_
                 ys = y[i] + np.rint(dy * t / n).astype(np.int32)
             else:
                 xs, ys = x[i:i + 1], y[i:i + 1]
-            valid = covered[ys, xs]
-            img[ys[valid], xs[valid]] = rgb
+            mask[ys, xs] = True
+    img[overlay.thick_mask(mask, thickness) & covered] = rgb
 
 
 def composite_label_scale(level: float) -> float:
@@ -448,7 +450,7 @@ def render_composite(base: np.ndarray, bounds, min_city_population: int = 200_00
                      infrared_grey: bool = False,
                      fix_missing_scan_lines: bool = False,
                      coastlines: bool = False, cities: bool = True,
-                     coast_colour: str = overlay.DEFAULT_COAST,
+                       coast_colour: str = overlay.DEFAULT_COAST, coast_width: int = 1,
                      city_colour: str = overlay.DEFAULT_CITY,
                      city_scale: float = 1.0, mirror: bool = False,
                      station: tuple[float, float] | None = None) -> np.ndarray:
@@ -467,11 +469,11 @@ def render_composite(base: np.ndarray, bounds, min_city_population: int = 200_00
             image[:, :, 2] = blue
         image[~valid] = 0
     if coastlines:
-        _draw_coastlines(image, bounds, coast_colour)
+        _draw_coastlines(image, bounds, coast_colour, coast_width)
     if cities:
         _label_cities(image, bounds, min_city_population, city_colour, city_scale)
     image = image[:, ::-1].copy() if mirror else image
-    if station is not None and len(station) > 2:
+    if station is not None and len(station) == 3:
         station = (*station[:3], composite_label_scale(city_scale))
     return station_dot(image, bounds, station, mirror=mirror)
 

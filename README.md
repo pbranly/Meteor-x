@@ -67,6 +67,14 @@ part of the application.
   French, Italian, Spanish, German and Portuguese. SoapySDR and AGC labels
   were added to the existing interface translations.
 
+### Pass selection and image display
+
+- The satellite selector offers METEOR-M2 3, METEOR-M2 4, or both. When predicted reception windows overlap, automatic scheduling keeps the pass with the highest maximum elevation. Manual reception remains available separately.
+- Upcoming passes refresh while the application is open, and expired passes disappear from the list.
+- Receiver controls and live signal plots have a resizable divider. The waterfall stays visible below the controls, which can scroll independently.
+- **Enhance** offers 0°, 90°, 180° and 270° rotation. Map labels are drawn horizontally in the displayed orientation.
+- Banner visibility and size, station callsign visibility and size, and coastline thickness can be adjusted in the image settings. Coastline colour remains independently configurable.
+
 ### Packages and releases
 
 - **Manual GitHub Actions release.** The **Build Windows and Linux packages**

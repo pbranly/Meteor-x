@@ -183,6 +183,14 @@ geometric_correction = yes
 display_home_location = yes
 ; Add a translucent pass/station information plaque to saved per-pass images.
 pass_watermark = yes
+; Banner size as a percentage of the original layout (40-100).
+pass_watermark_size = 65
+; Coastline thickness in image pixels (1-6).
+coast_width = 1
+; Show the callsign next to the station marker.
+station_callsign = yes
+; Station callsign size multiplier (0.8-5.0).
+station_label_scale = 1.3
 ; Smallest city labelled by the "Major cities" overlay in the Enhancements window. Lower it for a denser
 ; map (25000 is about the smallest that stays readable), raise it for only the big ones.
 city_min_population = 200000
@@ -225,6 +233,8 @@ theme_preset    = classic
 view_mode       = night
 ; Start the automatic scheduler at launch
 auto_start      = yes
+; Automatic satellite selection: m2-3 | m2-4 | both (highest elevation on overlap).
+satellite_selection = both
 ; Window at launch: maximized | fullscreen | last (size/position of the previous session). F11 = full screen
 window          = maximized
 ; Volume of the audio monitor (0-100); the monitor itself always starts muted
@@ -329,7 +339,9 @@ class Config:
         if not self.getb("recording", "display_home_location", True):
             return None
         return (self.getf("station", "latitude"), self.getf("station", "longitude"),
-                self.get("station", "callsign", "").strip(), self.map_text_scale)
+                self.get("station", "callsign", "").strip()
+                if self.getb("recording", "station_callsign", True) else "",
+                min(5.0, max(0.8, self.getf("recording", "station_label_scale", 1.3))))
 
     @property
     def output_dir(self) -> str:

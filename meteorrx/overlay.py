@@ -284,10 +284,43 @@ def _column_map(src_width: int, out_width: int, corrected: bool):
     return lambda c: np.interp(c, cols, idx)
 
 
+def _display_point(y, x, height, width, rotated=False, mirror=False, turns=0):
+    """Map base-image coordinates to the displayed image, before drawing text."""
+    if rotated:
+        y, x = height - 1 - y, width - 1 - x
+    if mirror:
+        x = width - 1 - x
+    turns %= 4
+    if turns == 1:
+        return x, height - 1 - y
+    if turns == 2:
+        return height - 1 - y, width - 1 - x
+    if turns == 3:
+        return width - 1 - x, y
+    return y, x
+
+
+def thick_mask(mask, thickness):
+    """Expand a coastline mask by the requested number of pixels."""
+    h, w = mask.shape
+    thickness = min(6, max(1, int(thickness)))
+    if thickness == 1:
+        return mask
+    thick = mask.copy()
+    offsets = range(-(thickness // 2), thickness - thickness // 2)
+    for dy in offsets:
+        for dx in offsets:
+            sy, ey = max(0, -dy), min(h, h - dy)
+            sx, ex = max(0, -dx), min(w, w - dx)
+            if sy < ey and sx < ex:
+                thick[sy + dy:ey + dy, sx + dx:ex + dx] |= mask[sy:ey, sx:ex]
+    return thick
+
+
 def station_dot(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int,
                 latitude: float, longitude: float, callsign: str = "", label_scale: float = 1.3, *,
                 corrected: bool = False, rotated: bool = False,
-                mirror: bool = False) -> np.ndarray:
+                mirror: bool = False, turns: int = 0) -> np.ndarray:
     """Place one station dot on a geolocated image when its pixel was received."""
     if not np.isfinite(latitude) or not np.isfinite(longitude):
         return img
@@ -300,12 +333,11 @@ def station_dot(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: i
     if not (np.isfinite(row[0]) and np.isfinite(col[0])):
         return img
     height, width = img.shape[:2]
+    if turns % 2:
+        height, width = width, height
     y = int(np.rint(row[0]))
     x = int(np.rint(_column_map(src_width, width, corrected)(col[0])))
-    if rotated:
-        y, x = height - 1 - y, width - 1 - x
-    if mirror:
-        x = width - 1 - x
+    y, x = _display_point(y, x, height, width, rotated, mirror, turns)
     return dot_at_pixel(img, x, y, callsign, label_scale)
 
 
@@ -343,10 +375,10 @@ def dot_at_pixel(img: np.ndarray, x: int, y: int, callsign: str = "",
 
 def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
          east_left: bool = geo.EAST_ON_LEFT,
-         corrected: bool = False, rotated: bool = False, mirror: bool = False,
+         corrected: bool = False, rotated: bool = False, mirror: bool = False, turns: int = 0,
          coastlines: bool = True, cities: bool = False, min_pop: int = 200_000,
          max_cities: int = 60, label_gap: int = 90,
-         coast_colour=DEFAULT_COAST, city_colour=DEFAULT_CITY,
+         coast_colour=DEFAULT_COAST, city_colour=DEFAULT_CITY, coast_width: int = 1,
          city_scale: float = 1.3,
          station: tuple[float, float] | None = None,
          callsign: str = "", label_scale: float = 1.3) -> np.ndarray:
@@ -360,7 +392,8 @@ def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
     # Keep map marks off those empty pixels, including gaps inside a live pass.
     received = np.any(rgb != 0, axis=2)
     H, W = rgb.shape[:2]
-    cmap = _column_map(src_width, W, corrected)
+    base_h, base_w = (W, H) if turns % 2 else (H, W)
+    cmap = _column_map(src_width, base_w, corrected)
     # a palette key or a ready-made (r, g, b), so a caller can pass either
     coast_rgb = coast_colour if isinstance(coast_colour, tuple) else colour(coast_colour, DEFAULT_COAST)
     city_rgb = city_colour if isinstance(city_colour, tuple) else colour(city_colour, DEFAULT_CITY)
@@ -376,11 +409,7 @@ def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
         # round to whole pixels BEFORE the flips, so that turning mirror on moves the overlay exactly
         # the way it moves the picture instead of shifting it by a pixel
         rr, cc = np.rint(rr), np.rint(cc)
-        if rotated:
-            rr, cc = (H - 1) - rr, (W - 1) - cc
-        if mirror:
-            cc = (W - 1) - cc
-        return rr, cc
+        return _display_point(rr, cc, base_h, base_w, rotated, mirror, turns)
 
     # Ground footprint of the pass, with a margin for the swath. `pixel_of` costs O(points x rows), and
     # the world coastline is 400 000 vertices against a few thousand rows: without this the overlay takes
@@ -389,6 +418,7 @@ def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
     box = _footprint(track, src_width, scan_deg, east_left)
 
     if coastlines:
+        coast_mask = np.zeros((H, W), dtype=bool)
         parts = [p for p in load_coastline() if len(p) >= 2 and _touches(box, p)]
         if parts:
             # One projection for every kept vertex at once: pixel_of costs O(points x rows) and its fixed
@@ -416,12 +446,14 @@ def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
                     ys = ri[a] + np.rint(dr * k / n).astype(int)
                     xs = ci[a] + np.rint(dc * k / n).astype(int)
                 m = (ys >= 0) & (ys < H) & (xs >= 0) & (xs < W)
-                rgb[ys[m], xs[m]] = coast_rgb
+                coast_mask[ys[m], xs[m]] = True
             lone = np.flatnonzero(ok & ~np.r_[False, ok[:-1]] & ~np.r_[ok[1:], False])
             if lone.size:
                 ys, xs = ri[lone], ci[lone]
                 m = (ys >= 0) & (ys < H) & (xs >= 0) & (xs < W)
-                rgb[ys[m], xs[m]] = coast_rgb
+                coast_mask[ys[m], xs[m]] = True
+        coast_mask = thick_mask(coast_mask, coast_width)
+        rgb[coast_mask] = coast_rgb
 
     if cities:
         effective_gap = max(label_gap, round(city_scale * 55))
@@ -457,6 +489,6 @@ def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
     rgb[~received] = 0
     if station is not None:
         rgb = station_dot(rgb, track, scan_deg, src_width, *station,
-                          corrected=corrected, rotated=rotated, mirror=mirror,
+                          corrected=corrected, rotated=rotated, mirror=mirror, turns=turns,
                           callsign=callsign, label_scale=label_scale)
     return rgb

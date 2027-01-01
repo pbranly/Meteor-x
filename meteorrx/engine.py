@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
-from . import audio, dc_filter, imaging, orbit, outputs, sdr
+from . import audio, dc_filter, imaging, orbit, outputs, pass_policy, sdr
 from .iq_recording import FileIqSource, IqRecorder
 from .receiver import Receiver, ReceiverConfig, dsp_from_config, warm_up
 
@@ -396,6 +396,8 @@ class Engine:
         self.observer = orbit.Observer(cfg.getf("station", "latitude", 35.88), cfg.getf("station", "longitude", 14.45),
                                        cfg.getf("station", "altitude_m", 50))
         self.passes: list[orbit.Pass] = []
+        self.satellite_selection = cfg.get("gui", "satellite_selection", "both")
+        self._armed_passes = {}
         self.auto = cfg.getb("gui", "auto_start", True)
         self.session: Session | None = None
         self._quit = False
@@ -592,6 +594,9 @@ class Engine:
             elif name == "auto":
                 self.auto = bool(kw.get("enabled"))
                 self.log("Automatic scheduling " + ("ON" if self.auto else "OFF"))
+            elif name == "satellite_selection":
+                self.satellite_selection = kw.get("selection", "both")
+                self._refresh_passes(force=True)
             elif name == "reload_tle":
                 self._update_tles(force=True)
                 self._refresh_passes(force=True)
@@ -644,21 +649,24 @@ class Engine:
         self._refresh_passes(force=True)
 
     def _refresh_passes(self, force: bool = False):
-        if not force and time.monotonic() - self._t_passes < 600:
+        if not force and time.monotonic() - self._t_passes < 60:
             return
         self._t_passes = time.monotonic()
         try:
             now = utcnow()
             ps = orbit.predict_passes(self.observer, self.sats, now - timedelta(minutes=20), 36,
                                       self.cfg.getf("station", "min_elevation", 15))
-            self.passes = [p for p in ps if p.los > now]
+            self._armed_passes = {k: end for k, end in self._armed_passes.items() if end > now}
+            self.passes = [p for p in pass_policy.select_passes(ps, self.satellite_selection)
+                           if p.los > now and (p.sat.name, p.aos) not in self._armed_passes]
         except Exception as e:  # noqa: BLE001
             self.log(f"Pass prediction error: {e}")
 
     def _maybe_arm(self):
+        now = utcnow()
+        self.passes = [p for p in self.passes if p.los > now]
         if not self.auto or not self.passes:
             return
-        now = utcnow()
         pre = timedelta(seconds=self.cfg.getf("recording", "pre_aos_s", 60))
         p = self.passes[0]
         # A stalled SDR may need reopening near LOS; keep the remaining visible part of
@@ -668,6 +676,9 @@ class Engine:
             mode = (self.cfg.get("decoder", "mode", "auto") if p.sat.mode == "auto"
                     else p.sat.mode)
             self._open_session(p.sat, p, mode, manual=False)
+            if not hasattr(self, "_armed_passes"):
+                self._armed_passes = {}
+            self._armed_passes[(p.sat.name, p.aos)] = p.los
             self.passes.pop(0)
 
     def _open_session(self, sat, pas, mode, manual: bool):
@@ -744,7 +755,8 @@ class Engine:
 
     def _publish(self):
         s = self.session
-        snap = Snapshot(passes=list(self.passes[:12]))
+        now = utcnow()
+        snap = Snapshot(passes=[p for p in self.passes if p.los > now][:12])
         snap.tle_info = ", ".join(
             f"{x.name}: {orbit.tle_age_days(x.tle[0]):.1f} d" if x.tle else f"{x.name}: -" for x in self.sats)
         with self.lock:
