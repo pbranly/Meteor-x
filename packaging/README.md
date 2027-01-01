@@ -5,7 +5,8 @@ Open **Actions**, select the workflow, and choose **Run workflow**.
 Enter a version such as `2027.1.0` without the leading `v`.
 The input description links to the latest release. GitHub's dispatch form
 cannot populate the release name dynamically. The run summary displays the
-current latest release name and link.
+current latest release name, version without the leading `v`, and link.
+The `prepare` job also exposes the number as its `latest_version` output.
 
 To see the latest release **before** entering a version, run
 `./packaging/request-release.ps1` from a local checkout. This helper requires

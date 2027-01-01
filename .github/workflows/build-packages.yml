@@ -22,17 +22,25 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
       tag: ${{ steps.version.outputs.tag }}
+      latest_version: ${{ steps.latest.outputs.version }}
     steps:
       - uses: actions/checkout@v6
-      - name: Dernière release publiée
+      - name: Récupérer le numéro de la dernière release
+        id: latest
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           if latest="$(gh release view --json name,tagName,url 2>/dev/null)"; then
+            tag="$(jq -r '.tagName' <<< "$latest")"
+            version="${tag#v}"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "Dernière version publiée : $version"
+            echo "Dernière version publiée : $version" >> "$GITHUB_STEP_SUMMARY"
             echo "Dernière release : $(jq -r '.name // .tagName' <<< "$latest")" >> "$GITHUB_STEP_SUMMARY"
             echo "$(jq -r '.url' <<< "$latest")" >> "$GITHUB_STEP_SUMMARY"
           else
+            echo "version=" >> "$GITHUB_OUTPUT"
             echo "Aucune release accessible." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "Version demandée : $VERSION" >> "$GITHUB_STEP_SUMMARY"

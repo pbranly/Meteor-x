@@ -8,7 +8,9 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 $releaseJson = gh release view --repo $repository --json name,tagName,url
 if ($LASTEXITCODE -ne 0) { throw 'Impossible de lire la dernière release GitHub.' }
 $latest = $releaseJson | ConvertFrom-Json
-Write-Host "Dernière release publiée : $($latest.name) ($($latest.tagName))"
+$latestVersion = $latest.tagName -replace '^v', ''
+Write-Host "Dernière version publiée : $latestVersion"
+Write-Host $latest.name
 Write-Host $latest.url
 $version = (Read-Host 'Nouvelle version sans v (exemple 2027.1.0)').Trim()
 if ($version -notmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$') {
