@@ -1,5 +1,5 @@
-#define AppVersion "2027"
-#define AppBuild "2026.12.28.14"
+#define AppVersion "2027.1.4"
+#define AppBuild "2027.01.01.1507"
 
 [Setup]
 AppId={{4D2D840A-38E1-5BC7-A286-DA8CF013B99E}
