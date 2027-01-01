@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version, for example 2027.1.0 (without v)'
+        description: 'Nouvelle version sans v. Dernière connue à la mise à jour : v2026.12.2. Voir https://github.com/pbranly/Meteor-x/releases/latest'
         required: true
         type: string
 
@@ -24,6 +24,14 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
+      - name: Rappeler la dernière release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          latest="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
+          echo "Dernière release publiée : ${latest:-aucune disponible}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version demandée : $VERSION" >> "$GITHUB_STEP_SUMMARY"
       - name: Validate release version
         id: version
         env:
@@ -44,6 +52,8 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-2022
+    outputs:
+      artifact: ${{ steps.package.outputs.name }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7
@@ -68,15 +78,24 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: ./packaging/build-windows.ps1
+      - name: Identify Windows installer
+        id: package
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem 'dist/*-Setup-win64.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected one Windows installer' }
+          "name=$($files[0].Name)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
         with:
-          name: METEOR-X-windows-installer
-          path: dist/*-Setup-win64.exe
+          path: dist/${{ steps.package.outputs.name }}
+          archive: false
           if-no-files-found: error
 
   linux:
     needs: prepare
     runs-on: ubuntu-22.04
+    outputs:
+      artifact: ${{ steps.package.outputs.name }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7
@@ -94,10 +113,20 @@ jobs:
           python -m pip install -r requirements-build.txt
       - name: Build Debian package
         run: bash packaging/build-deb.sh
+      - name: Identify Debian package
+        id: package
+        run: |
+          shopt -s nullglob
+          files=(dist/*.deb)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "Expected one Debian package" >&2
+            exit 1
+          fi
+          echo "name=$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: METEOR-X-linux-deb-amd64
-          path: dist/*.deb
+          path: dist/${{ steps.package.outputs.name }}
+          archive: false
           if-no-files-found: error
 
   release:
@@ -107,13 +136,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
-          name: METEOR-X-windows-installer
+          name: ${{ needs.windows.outputs.artifact }}
           path: release/windows
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
-          name: METEOR-X-linux-deb-amd64
+          name: ${{ needs.linux.outputs.artifact }}
           path: release/linux
       - name: Create version tag and GitHub release
         env:
