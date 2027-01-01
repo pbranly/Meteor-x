@@ -387,7 +387,7 @@ def draw(img: np.ndarray, track: geo.Track, scan_deg: float, src_width: int, *,
     `src_width` is the width of the decoded image the geolocation refers to (1568 for MSU-MR); set
     `corrected` when `img` has been through `geometry.correct`, and `rotated` / `mirror` to match the
     flips the viewer applied, so the overlay lands on the same pixels the user is looking at."""
-    rgb = _as_rgb(img)
+    rgb = _as_rgb(img).copy()
     # The geolocation track spans rows even when the receiver lost their image packets.
     # Keep map marks off those empty pixels, including gaps inside a live pass.
     received = np.any(rgb != 0, axis=2)

@@ -17,7 +17,6 @@ import glob
 import importlib
 import json
 import os
-import select
 import shutil
 import struct
 import sys
@@ -512,12 +511,8 @@ def main():
         if not chunk:
             break
         buf += chunk
-        while select.select([0], [], [], 0)[0]:    # whatever else is already waiting
-            more = os.read(0, 65536)
-            if not more:
-                eof = True
-                break
-            buf += more
+        # Windows select() accepts sockets only, not the stdin pipe. os.read()
+        # already returns the bytes available from the pipe, including bursts.
         lines = buf.split(b"\n")
         buf = lines.pop()
         cmds = []

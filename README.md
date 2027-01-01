@@ -82,6 +82,8 @@ SoapySDR when the SDRplay driver exposes its RFGR stage.
 - Upcoming passes refresh while the application is open, and expired passes disappear from the list.
 - Receiver controls and live signal plots have a resizable divider. The waterfall stays visible below the controls, which can scroll independently.
 - **Enhance** offers 0°, 90°, 180° and 270° rotation. Map labels are drawn horizontally in the displayed orientation.
+- Rotation is applied to the displayed image after its automatic north-up orientation. Select 0° to keep that orientation.
+- The audio button enables a live FM-discriminator monitor of the selected channel. LRPT is a digital signal, so the monitor sounds like noise rather than speech. Windows uses the default sound output. Linux requires `paplay` or `aplay` and uses the default output. Audio errors are shown in the application.
 - Banner visibility and size, station callsign visibility and size, and coastline thickness can be adjusted in the image settings. Coastline colour remains independently configurable.
 
 ### Packages and releases

@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import ctypes as C
 import os
+import queue
+import shutil
+import subprocess
 import threading
 
 import numpy as np
@@ -105,11 +108,14 @@ class WaveOut:
             return
         buf = C.create_string_buffer(pcm.astype("<i2").tobytes())
         hdr = _WaveHdr(C.cast(buf, C.c_void_p), pcm.nbytes, 0, 0, 0, 0, None, 0)
-        if self.w.waveOutPrepareHeader(self.h, C.byref(hdr), C.sizeof(_WaveHdr)) == 0:
-            if self.w.waveOutWrite(self.h, C.byref(hdr), C.sizeof(_WaveHdr)) == 0:
-                self.pending.append((hdr, buf))
-            else:
-                self.w.waveOutUnprepareHeader(self.h, C.byref(hdr), C.sizeof(_WaveHdr))
+        result = self.w.waveOutPrepareHeader(self.h, C.byref(hdr), C.sizeof(_WaveHdr))
+        if result:
+            raise OSError(f"waveOutPrepareHeader failed ({result})")
+        result = self.w.waveOutWrite(self.h, C.byref(hdr), C.sizeof(_WaveHdr))
+        if result:
+            self.w.waveOutUnprepareHeader(self.h, C.byref(hdr), C.sizeof(_WaveHdr))
+            raise OSError(f"waveOutWrite failed ({result})")
+        self.pending.append((hdr, buf))
 
     def close(self):
         try:
@@ -118,6 +124,65 @@ class WaveOut:
             self.w.waveOutClose(self.h)
         except Exception:  # noqa: BLE001
             pass
+
+
+class PipePlayer:
+    """Linux PCM output via PulseAudio or ALSA, with a bounded writer queue."""
+
+    def __init__(self):
+        pulse, alsa = shutil.which("paplay"), shutil.which("aplay")
+        if pulse:
+            command = [pulse, "--raw", "--format=s16le", f"--rate={AUDIO_RATE}", "--channels=1"]
+        elif alsa:
+            command = [alsa, "-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", str(AUDIO_RATE)]
+        else:
+            raise OSError("Audio output unavailable: install paplay or aplay")
+        self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        self.queue = queue.Queue(maxsize=8)
+        self.error = None
+        self.thread = threading.Thread(target=self._write_loop, daemon=True)
+        self.thread.start()
+
+    def _write_loop(self):
+        try:
+            while True:
+                data = self.queue.get()
+                if data is None:
+                    return
+                self.proc.stdin.write(data)
+                self.proc.stdin.flush()
+        except (OSError, ValueError) as exc:
+            self.error = str(exc)
+
+    def write(self, pcm):
+        if self.error or self.proc.poll() is not None:
+            raise OSError("Audio player stopped: " + (self.error or "check the default sound device"))
+        try:
+            self.queue.put_nowait(pcm.astype("<i2", copy=False).tobytes())
+        except queue.Full:
+            pass
+
+    def close(self):
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        finally:
+            try:
+                self.queue.put_nowait(None)
+            except queue.Full:
+                try:
+                    self.queue.get_nowait()
+                    self.queue.put_nowait(None)
+                except (queue.Empty, queue.Full):
+                    pass
+            self.thread.join(timeout=1)
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
 
 
 class AudioMonitor:
@@ -131,7 +196,7 @@ class AudioMonitor:
         self._lock = threading.Lock()
         self._log = log or (lambda m: None)
         self.error = ""
-        self.player_factory = WaveOut if os.name == "nt" else None   # tests replace it
+        self.player_factory = WaveOut if os.name == "nt" else PipePlayer
 
     def set(self, enabled: bool, volume: float | None = None):
         with self._lock:
@@ -140,6 +205,19 @@ class AudioMonitor:
             self.enabled = bool(enabled)
             if not self.enabled:
                 self._close()
+                self._fm = None
+            elif self._out is None:
+                self.error = ""
+                try:
+                    self._out = self.player_factory()
+                except Exception as exc:
+                    self._fail(exc)
+
+    def _fail(self, exc):
+        self.error = str(exc)
+        self.enabled = False
+        self._close()
+        self._log(f"Audio: {exc}")
 
     def _close(self):
         if self._out is not None:
@@ -152,22 +230,14 @@ class AudioMonitor:
         with self._lock:
             if not self.enabled:
                 return
-            if self._fm is None or self._fm.in_rate != float(rate):
-                self._fm = FmDiscriminator(rate)
-            pcm = self._fm.process(x, self.volume)
-            if self._out is None:
-                if self.player_factory is None:
-                    self.error = "no audio output on this system"
-                    return
-                try:
-                    self._out = self.player_factory()
-                    self.error = ""
-                except OSError as e:
-                    self.error = str(e)
-                    self._log(f"Audio: {e}")
-                    self.enabled = False
-                    return
-            self._out.write(pcm)
+            try:
+                if self._fm is None or self._fm.in_rate != float(rate):
+                    self._fm = FmDiscriminator(rate)
+                pcm = self._fm.process(x, self.volume)
+                if self._out is not None:
+                    self._out.write(pcm)
+            except Exception as exc:
+                self._fail(exc)
 
     def close(self):
         with self._lock:

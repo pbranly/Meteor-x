@@ -2029,14 +2029,20 @@ class MainWindow(QMainWindow):
         self.lna_auto.setChecked(self.cfg.getb("sdr", "sdrplay_lna_auto", True))
         self.sp_lna.setEnabled(not self.lna_auto.isChecked())
         self.lna_auto_status = QLabel("")
-        fl.addRow("", self.lna_auto)
-        fl.addRow("", self.lna_auto_status)
-        self.lna_auto.toggled.connect(self._lna_auto_toggled)
         self.agc = QCheckBox(extra_text(self.cfg, "AGC IF du récepteur", "Receiver IF AGC"))
         self.agc.setToolTip(extra_text(self.cfg, "Le récepteur ajuste le gain IF indépendamment du LNA.",
                                       "The receiver adjusts IF gain independently of LNA."))
         self.agc.setChecked(self.cfg.getb("sdr", "sdrplay_agc", False))
-        fl.addRow("", self.agc)
+        agc_row = QWidget()
+        agc_layout = QHBoxLayout(agc_row)
+        agc_layout.setContentsMargins(0, 0, 0, 0)
+        agc_layout.addWidget(self.lna_auto)
+        agc_layout.addWidget(self.agc)
+        agc_layout.addStretch(1)
+        self.agc_row = agc_row
+        fl.addRow("", agc_row)
+        fl.addRow("", self.lna_auto_status)
+        self.lna_auto.toggled.connect(self._lna_auto_toggled)
         self.sp_grdb.setEnabled(not self.agc.isChecked())
         self.lbl_grdb.setEnabled(not self.agc.isChecked())
         self.agc.toggled.connect(self._agc_toggled)
@@ -2536,8 +2542,8 @@ class MainWindow(QMainWindow):
         for w in (self.sp_sgain, self.lbl_sgain):
             w.setVisible(soapy and not sd)
         if soapy:
-            for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.agc,
-                      self.lna_auto, self.lna_auto_status):
+            for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.agc_row,
+                      self.lna_auto_status):
                 w.setVisible(sd)
             self.bias.setVisible(sd)                      # same Bias-T setting as the native SDRplay driver
 
@@ -2546,7 +2552,7 @@ class MainWindow(QMainWindow):
         for w in (self.rtl_gain, self.lbl_rtl_gain):
             w.setVisible(k == "rtlsdr")
         for w in (self.sp_grdb, self.sp_lna, self.lbl_grdb, self.lbl_lna, self.cb_ant, self.lbl_ant,
-                  self.agc, self.lna_auto, self.lna_auto_status):
+                  self.agc_row, self.lna_auto_status):
             w.setVisible(k == "sdrplay")
         for w in (self.sp_hlna, self.sp_hvga, self.lbl_hlna, self.lbl_hvga, self.chk_hamp):
             w.setVisible(k == "hackrf")
@@ -2679,6 +2685,9 @@ class MainWindow(QMainWindow):
     def _audio_toggled(self, on: bool):
         self.btn_audio.setText(self.t["listen"] if on else self.t["muted"])
         self.engine.audio.set(on, self.sl_vol.value() / 100.0)
+        if on and not self.engine.audio.enabled:
+            self.btn_audio.setChecked(False)
+            QMessageBox.warning(self, "METEOR-X · Audio", self.engine.audio.error)
 
     def _preamp_toggled(self, on: bool):
         st = self._pstore()
@@ -3253,7 +3262,7 @@ class MainWindow(QMainWindow):
             img[:, :, 2] = enhance.infrared(img[:, :, 2])
         if self.chk_mirror.isChecked():
             img = img[:, ::-1].copy()
-        img = np.rot90(img, -(self.enh["rotation"] // 90)).copy()
+        img = self._rotate_display(img, self.enh["rotation"])
         self._shown = np.ascontiguousarray(img)
         self._crop_source = self._shown
         self.view.show_array(self._shown)
@@ -3687,6 +3696,7 @@ class MainWindow(QMainWindow):
                 "border-radius:12px;padding:7px 12px;font-weight:700;letter-spacing:1px")
         if self.btn_audio.isChecked() and not self.engine.audio.enabled and self.engine.audio.error:
             self.btn_audio.setChecked(False)          # no sound device: back to muted, reason in the log
+            QMessageBox.warning(self, "METEOR-X · Audio", self.engine.audio.error)
         if self.engine.usb_driver_alert:
             self.engine.usb_driver_alert = False
             if os.name == "nt" and QMessageBox.question(self, "METEOR-X – RTL-SDR", t["drv_alert"]) \
@@ -3970,8 +3980,12 @@ class MainWindow(QMainWindow):
             img = geometry.correct(img)
         if mirrored:
             img = img[:, ::-1]
-        img = np.rot90(img, -(options["rotation"] // 90))
         return img, src_w
+
+    @staticmethod
+    def _rotate_display(img, angle):
+        """Rotate actual image pixels clockwise before placing horizontal map text."""
+        return np.array(np.rot90(img, -(angle // 90)), copy=True, order="C")
 
     def _run_completed_views(self):
         """Coalesce rapid option changes while keeping full-size processing off the GUI thread."""
@@ -4002,6 +4016,7 @@ class MainWindow(QMainWindow):
         self._finish_view(img, src_w, im, lp, sel, channels, label, rotated, mirrored)
 
     def _finish_view(self, img, src_w, im, lp, sel, channels, label, rotated, mirrored):
+        img = self._rotate_display(img, self.enh["rotation"])
         if self.enh["coast"] or self.enh["cities"] or self.enh["home"]:
             img = self._with_overlay(img, src_w, im=im, lp=lp,
                                      corrected=self.enh["resize"],
@@ -4025,7 +4040,8 @@ class MainWindow(QMainWindow):
             self.view.begin_live_follow()
         # Northbound passes are turned north-up, so their newest lines are at the top;
         # southbound passes grow downward. Follow the edge where lines actually arrive.
-        self.view.show_array(img, follow_edge=("top" if rotated else "bottom")
+        top_edge = rotated ^ (self.enh["rotation"] == 180)
+        self.view.show_array(img, follow_edge=("top" if top_edge else "bottom")
                              if live and self.enh["rotation"] % 180 == 0 else None)
         note = (f"  –  Ch {5 if 5 in channels else 4} cloud proxy, not measured rainfall"
                 if sel == view_products.PRECIPITATION else
@@ -4174,6 +4190,9 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(QLabel(extra_text(self.cfg, "Rotation", "Rotation")))
         rotation = QComboBox()
+        rotation.setToolTip(extra_text(self.cfg,
+            "Tourne toute l’image affichée. Les noms de villes restent horizontaux.",
+            "Rotates the displayed image. City labels remain horizontal."))
         for angle in (0, 90, 180, 270):
             rotation.addItem(f"{angle}°", angle)
         rotation.setCurrentIndex(rotation.findData(self.enh["rotation"]))
