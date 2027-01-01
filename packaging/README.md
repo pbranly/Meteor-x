@@ -3,8 +3,10 @@
 The **Build Windows and Linux packages** workflow runs only on demand.
 Open **Actions**, select the workflow, and choose **Run workflow**.
 Enter a version such as `2027.1.0` without the leading `v`.
-The input description links to the latest release. GitHub's dispatch form
-cannot populate the release name dynamically. The run summary displays the
+The input description shows the version known when the workflow file was
+updated. GitHub's dispatch form cannot populate the release name dynamically.
+Update this description when publishing a new version to keep the form current.
+The run summary displays the
 current latest release name, version without the leading `v`, and link.
 The `prepare` job also exposes the number as its `latest_version` output.
 

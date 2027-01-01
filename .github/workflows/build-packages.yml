@@ -4,7 +4,7 @@ name: Build Windows and Linux packages
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version sans v. Dernière release : https://github.com/pbranly/Meteor-x/releases/latest'
+        description: 'Version sans v. Dernière release : 2027.1.4'
         required: true
         type: string
 
