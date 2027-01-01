@@ -1520,6 +1520,7 @@ class MainWindow(QMainWindow):
         self._pending_cadu_view = False
         self._auto_live_view = None
         self._live_view_imager = None
+        self._seen_live_imager = None
         self._rgb_channels = None
         self._preview_rev = -1
         self._last_image_packets = 0
@@ -3769,7 +3770,8 @@ class MainWindow(QMainWindow):
                 f"{self.cfg.get('station', 'callsign', '')}  {self.cfg.getf('station', 'latitude'):.3f}, "
                 f"{self.cfg.getf('station', 'longitude'):.3f}   |   UTC {now.strftime('%H:%M:%S')}   |   "
                 f"{t['tle']} ({t['tle_age']}): {snap.tle_info}   |   {snap.source or ''}   |   {self.cfg.output_dir}")
-        force_view = getattr(self, "_force_view", False)
+        new_image = self._observe_live_image(snap.image_imager)
+        force_view = getattr(self, "_force_view", False) or new_image
         live_preview = st in ("armed", "recording", "replaying") and self._opened_image_path is None
         view_due = (not live_preview or force_view or
                     time.monotonic() - self._last_view_update >= 5.0)
@@ -4109,6 +4111,31 @@ class MainWindow(QMainWindow):
         self.img_info.setToolTip("")
         self.btn_clear_image.setEnabled(False)
         self.btn_full_image.setEnabled(False)
+        if self.full_image_dlg is not None:
+            self.full_image_dlg.close()
+
+    def _observe_live_image(self, im):
+        if im is None or im is self._seen_live_imager:
+            return False
+        self._seen_live_imager = im
+        self._begin_live_image(im)
+        return True
+
+    def _begin_live_image(self, im):
+        """Switch immediately to a new reception, invalidating any old render."""
+        self._view_render_generation += 1
+        self._set_saved_image_mode(None)
+        self._pending_cadu_view = False
+        self._auto_live_view = None
+        self._live_view_imager = None
+        if self._cleared_imager is not im:
+            self._cleared_imager = None
+        self._shown = self._crop_source = None
+        self.view.clear_image()
+        self.img_info.setText(extra_text(self.cfg, "Nouvelle réception…", "New reception…"))
+        self.img_info.setToolTip("")
+        self.btn_full_image.setEnabled(False)
+        self.btn_clear_image.setEnabled(False)
         if self.full_image_dlg is not None:
             self.full_image_dlg.close()
 

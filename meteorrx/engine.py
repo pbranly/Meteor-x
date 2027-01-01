@@ -53,6 +53,7 @@ class Snapshot:
     spectrum: tuple | None = None
     preview: tuple | None = None
     preview_rev: int = 0
+    image_imager: object | None = None  # identity of the current reception's image
     recording: bool = False
     rec_seconds: float = 0.0
     replay_fraction: float | None = None
@@ -879,6 +880,7 @@ class Engine:
                     seconds=s.source.samples_read / s.source.sample_rate)
             snap.out_folder = s.folder or snap.out_folder
             if rx.imager.packets > 0:
+                snap.image_imager = rx.imager
                 self.last_imager = rx.imager
                 self._note_pass(s)
             now = time.monotonic()
