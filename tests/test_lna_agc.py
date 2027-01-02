@@ -21,13 +21,13 @@ def test_selects_better_neighbour_and_respects_hysteresis():
     assert control.stable == 4
 
 
-def test_loss_holds_gain_and_limits_are_respected():
+def test_loss_restores_default_once_and_limits_are_respected():
     control = LnaAgc(0, 9)
     run_sweep(control, {3: 7, 4: 8, 5: 10, 6: 10})
-    held = control.current
-    assert control.update(8, False, 0) is None
+    assert control.current != 4
+    assert control.update(8, False, 0) == 4
     assert control.update(13, False, 0) is None
-    assert control.current == held
+    assert control.current == 4
     assert control.best_snr is None
     limited = LnaAgc(0, 3)
     assert limited.initial == 3

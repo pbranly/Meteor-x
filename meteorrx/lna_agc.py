@@ -53,13 +53,18 @@ class LnaAgc:
         """Return a new LNA state to apply, or None when no change is needed."""
         self.signal_valid = bool(signal and math.isfinite(snr))
         if not self.signal_valid:
-            # Hold the last applied state. Noise alone must never move the LNA.
-            self.stable = self.current
+            # Return to the default once when valid decoding is lost.
+            self.stable = self.initial
             self.best_snr = None
             self._phase = None
             self._samples = []
             self._scores = {}
             self._pending = []
+            self._protect_until = 0.0
+            if self.current != self.initial:
+                state = self._move(self.initial, now)
+                self._phase = None
+                return state
             return None
 
         if clipped:
