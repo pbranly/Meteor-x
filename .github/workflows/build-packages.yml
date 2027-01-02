@@ -206,3 +206,8 @@ jobs:
           git push origin "refs/tags/$TAG"
           gh release create "$TAG" "${windows[@]}" "${linux[@]}" "$source_zip" \
             --verify-tag --title "METEOR-X $VERSION" --generate-notes
+
+  update-release-description:
+    needs: release
+    uses: ./.github/workflows/sync-release-description.yml
+    secrets: inherit

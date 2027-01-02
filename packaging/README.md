@@ -5,7 +5,12 @@ Open **Actions**, select the workflow, and choose **Run workflow**.
 Enter a version such as `2027.1.0` without the leading `v`.
 The input description shows the version known when the workflow file was
 updated. GitHub's dispatch form cannot populate the release name dynamically.
-Update this description when publishing a new version to keep the form current.
+The release workflow can update this description after publication. Configure
+the repository Actions secret `WORKFLOW_UPDATE_TOKEN` with a GitHub credential
+authorized to update workflow files on `main`. Without it, the sync reports
+a warning and the form description must be updated manually. The separate
+**Update release number in workflow form** workflow also runs on published
+releases and can be started manually.
 The run summary displays the
 current latest release name, version without the leading `v`, and link.
 The `prepare` job also exposes the number as its `latest_version` output.
