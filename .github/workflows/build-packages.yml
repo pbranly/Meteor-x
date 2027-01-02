@@ -4,7 +4,7 @@ name: Build Windows and Linux packages
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version sans v. Dernière release : 2027.1.4'
+        description: 'Version sans v. Dernière release : 2027.1.7'
         required: true
         type: string
 
