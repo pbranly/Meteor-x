@@ -2173,14 +2173,26 @@ class MainWindow(QMainWindow):
         self.state_lbl = QLabel("")
         self.state_lbl.setStyleSheet("font-size:14px;font-weight:700;padding:4px")
         gl.addWidget(self.state_lbl, 4, 0, 1, 3)
-        manual_row = QHBoxLayout()
-        manual_row.addWidget(QLabel(extra_text(self.cfg, "Réception manuelle", "Manual reception")))
+        self.manual_toggle = QToolButton()
+        self.manual_toggle.setText(extra_text(self.cfg, "Réception manuelle", "Manual reception"))
+        self.manual_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.manual_toggle.setArrowType(Qt.RightArrow)
+        self.manual_toggle.setCheckable(True)
+        gl.addWidget(self.manual_toggle, 5, 0, 1, 3)
+        self.manual_controls = QWidget()
+        manual_row = QHBoxLayout(self.manual_controls)
+        manual_row.setContentsMargins(0, 0, 0, 0)
         manual_row.addWidget(self.sat, 1)
-        manual_start = QPushButton("▶")
-        manual_start.setToolTip(extra_text(self.cfg, "Démarrer la réception manuelle", "Start manual reception"))
-        manual_start.clicked.connect(self._start_manual)
-        manual_row.addWidget(manual_start)
-        gl.addLayout(manual_row, 5, 0, 1, 3)
+        self.manual_start = QPushButton("▶")
+        self.manual_start.setToolTip(extra_text(self.cfg, "Démarrer la réception manuelle", "Start manual reception"))
+        self.manual_start.clicked.connect(self._start_manual)
+        manual_row.addWidget(self.manual_start)
+        self.manual_controls.hide()
+        def toggle_manual(checked):
+            self.manual_controls.setVisible(checked)
+            self.manual_toggle.setArrowType(Qt.DownArrow if checked else Qt.RightArrow)
+        self.manual_toggle.toggled.connect(toggle_manual)
+        gl.addWidget(self.manual_controls, 6, 0, 1, 3)
         lv.addWidget(g)
 
         # --- signal validation
@@ -3706,12 +3718,21 @@ class MainWindow(QMainWindow):
         txt = t.get(f"state_{st}", st)
         if st == "replaying" and snap.replay_fraction is not None:
             txt = f"IQ replay {snap.replay_fraction:.0%}"
+        if st in ("idle", "waiting"):
+            txt = extra_text(self.cfg, "Aucune réception en cours", "No reception in progress")
+            if st == "waiting":
+                txt += extra_text(self.cfg, " · attente du prochain passage", " · waiting for next pass")
+        elif st == "recording":
+            txt = extra_text(self.cfg, "Réception en cours", "Receiving")
+        elif st == "armed":
+            txt = extra_text(self.cfg, "À l’écoute", "Listening")
         if snap.sat and st in ("armed", "recording", "replaying"):
-            txt += f" – {snap.sat}"
+            txt += f" · {snap.sat}"
         col = {"recording": "#ff5a5a", "armed": "#e0b040"}.get(st, "#9fb3a8")
         self.state_lbl.setText(txt)
         self.state_lbl.setStyleSheet(f"font-size:14px;font-weight:700;padding:4px;color:{col}")
         self.btn_start.setEnabled(st in ("idle", "waiting"))
+        self.manual_start.setEnabled(st in ("idle", "waiting"))
         self.btn_stop.setEnabled(st in ("armed", "recording", "replaying"))
 
         active = st in ("armed", "recording", "replaying")
