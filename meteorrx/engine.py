@@ -67,6 +67,7 @@ class Snapshot:
     cal_k: float | None = None        # dBm = dBFS + cal_k when a calibration matches the settings
     lna_state: int | None = None
     lna_best_snr: float | None = None
+    lna_signal_valid: bool = False
     stream_ratio: float | None = None # delivered / nominal sample rate of the SDR (1.00 = no loss)
     stream_dropped: int = 0           # samples dropped because the processing did not keep up
 
@@ -120,6 +121,7 @@ class Session:
         self.cal_k = None if self.replay else self._calibration(cfg)
         self._t_prev = 0.0
         self.lna_agc = None
+        self._lna_frame_gate = lna_agc.ValidFrameGate()
         try:
             warm_up(rc)                    # DSP ready before the SDR starts streaming
             self.source.start()
@@ -138,6 +140,7 @@ class Session:
                 control = lna_agc.LnaAgc(*limits, initial=4)
                 self.source.set_lna_state(control.initial)
                 self.lna_agc = control
+                self._lna_frame_gate = lna_agc.ValidFrameGate()
             else:
                 self.lna_agc = None
                 self.source.set_lna_state(self.e.cfg.geti("sdr", "sdrplay_lna_state", 4))
@@ -148,7 +151,9 @@ class Session:
     def _update_lna(self, now, in_ring, block):
         if self.lna_agc is None:
             return
-        signal = self.sat is not None and in_ring and self.rx.signal_present
+        frames_ok = sum(st.frames_ok for st in self.rx.chain_stats())
+        valid = self._lna_frame_gate.update(now, frames_ok)
+        signal = self.sat is not None and in_ring and valid
         clipped = False
         if signal:
             sample = block[::64]
@@ -841,6 +846,7 @@ class Engine:
             if getattr(s, "lna_agc", None) is not None:
                 snap.lna_state = s.lna_agc.current
                 snap.lna_best_snr = s.lna_agc.best_snr
+                snap.lna_signal_valid = s.lna_agc.signal_valid
             if rx.reports:
                 rep = rx.reports[rx.active_idx]
                 snap.level_dbfs, snap.n0_dbfs_hz = rep.band_dbfs, rep.n0_dbfs_hz

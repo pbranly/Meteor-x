@@ -3689,7 +3689,9 @@ class MainWindow(QMainWindow):
             best = f" · meilleur SNR {snap.lna_best_snr:.1f} dB" if snap.lna_best_snr is not None else ""
             if self.lang != "fr" and snap.lna_best_snr is not None:
                 best = f" · best SNR {snap.lna_best_snr:.1f} dB"
-            self.lna_auto_status.setText(f"LNA {snap.lna_state}{best}")
+            waiting = ("" if snap.lna_signal_valid else extra_text(
+                self.cfg, " · attente de trames valides", " · waiting for valid frames"))
+            self.lna_auto_status.setText(f"LNA {snap.lna_state}{best}{waiting}")
         else:
             self.lna_auto_status.setText("")
         if st == "replaying":

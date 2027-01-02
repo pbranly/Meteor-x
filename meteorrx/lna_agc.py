@@ -1,6 +1,31 @@
 """Slow, SNR-based LNA selection for receivers exposing an LNA state."""
 
 import math
+from collections import deque
+
+
+class ValidFrameGate:
+    """Require several recently decoded good frames before adjusting gain."""
+
+    def __init__(self, window=2.0, minimum=3):
+        self.window = window
+        self.minimum = minimum
+        self._previous = None
+        self._events = deque()
+
+    def update(self, now, frames_ok):
+        if self._previous is None:
+            self._previous = frames_ok
+            return False
+        if frames_ok < self._previous:
+            self._events.clear()
+            self._previous = frames_ok
+        if frames_ok > self._previous:
+            self._events.append((now, frames_ok - self._previous))
+        self._previous = frames_ok
+        while self._events and now - self._events[0][0] > self.window:
+            self._events.popleft()
+        return sum(count for _, count in self._events) >= self.minimum
 
 
 class LnaAgc:
@@ -11,7 +36,7 @@ class LnaAgc:
         self.initial = max(self.low, min(self.high, int(initial)))
         self.current = self.stable = self.initial
         self.best_snr = None
-        self._lost = None
+        self.signal_valid = False
         self._phase = None
         self._samples = []
         self._scores = {}
@@ -26,23 +51,17 @@ class LnaAgc:
 
     def update(self, now, signal, snr, clipped=False):
         """Return a new LNA state to apply, or None when no change is needed."""
-        if not signal or not math.isfinite(snr):
-            if self._lost is None:
-                self._lost = now
+        self.signal_valid = bool(signal and math.isfinite(snr))
+        if not self.signal_valid:
+            # Hold the last applied state. Noise alone must never move the LNA.
+            self.stable = self.current
+            self.best_snr = None
             self._phase = None
             self._samples = []
             self._scores = {}
             self._pending = []
-            if now - self._lost >= 5:
-                self.stable = self.initial
-                self.best_snr = None
-                if self.current != self.initial:
-                    state = self._move(self.initial, now)
-                    self._phase = None
-                    return state
             return None
 
-        self._lost = None
         if clipped:
             if now >= self._protect_until and self.current < self.high:
                 self.stable = self.current + 1
