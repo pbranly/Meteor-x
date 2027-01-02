@@ -2025,12 +2025,13 @@ class MainWindow(QMainWindow):
         self.lbl_grdb, self.lbl_lna = QLabel(t["grdb"]), QLabel(t["lna"])
         fl.addRow(self.lbl_grdb, self.sp_grdb)
         fl.addRow(self.lbl_lna, self.sp_lna)
-        self.lna_auto = QCheckBox(extra_text(self.cfg, "LNA automatique selon le SNR",
-                                            "Automatic LNA using SNR"))
+        self.lna_auto = QCheckBox("LNA auto (SNR)")
+        self.lna_auto.setToolTip(extra_text(self.cfg, "Ajuster automatiquement le LNA selon le SNR.",
+                                           "Automatically adjust LNA using SNR."))
         self.lna_auto.setChecked(self.cfg.getb("sdr", "sdrplay_lna_auto", True))
         self.sp_lna.setEnabled(not self.lna_auto.isChecked())
         self.lna_auto_status = QLabel("")
-        self.agc = QCheckBox(extra_text(self.cfg, "AGC IF du récepteur", "Receiver IF AGC"))
+        self.agc = QCheckBox(extra_text(self.cfg, "CAG IF", "IF AGC"))
         self.agc.setToolTip(extra_text(self.cfg, "Le récepteur ajuste le gain IF indépendamment du LNA.",
                                       "The receiver adjusts IF gain independently of LNA."))
         self.agc.setChecked(self.cfg.getb("sdr", "sdrplay_agc", False))
@@ -2041,8 +2042,8 @@ class MainWindow(QMainWindow):
         agc_layout.addWidget(self.agc)
         agc_layout.addStretch(1)
         self.agc_row = agc_row
-        fl.addRow("", agc_row)
-        fl.addRow("", self.lna_auto_status)
+        fl.addRow(agc_row)
+        fl.addRow(self.lna_auto_status)
         self.lna_auto.toggled.connect(self._lna_auto_toggled)
         self.sp_grdb.setEnabled(not self.agc.isChecked())
         self.lbl_grdb.setEnabled(not self.agc.isChecked())
